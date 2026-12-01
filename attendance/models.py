@@ -79,6 +79,13 @@ def organization_date_range_filter(field_name, target_date, organization):
     }
 
 
+def is_attendance_check_in_late(check_in_time, organization, late_threshold):
+    local_check_in = check_in_time.astimezone(
+        ZoneInfo(organization_timezone_name(organization))
+    )
+    return local_check_in.time() >= late_threshold
+
+
 def validate_iana_timezone(value):
     from zoneinfo import ZoneInfo
     from django.core.exceptions import ValidationError
@@ -1753,11 +1760,12 @@ class AttendanceRecord(models.Model):
     @property
     def is_late(self):
         """Check if check-in was after the configured late threshold (company timezone)."""
-        local_check_in = self.check_in_time.astimezone(
-            ZoneInfo(organization_timezone_name(self.organization))
-        )
         threshold = AttendanceSettings.get_solo(self.organization).late_threshold
-        return local_check_in.time() >= threshold
+        return is_attendance_check_in_late(
+            self.check_in_time,
+            self.organization,
+            threshold,
+        )
     
     @property
     def status(self):

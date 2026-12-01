@@ -52,7 +52,9 @@ from .models import (
     PersonalLetterhead,
     PersonalLetterheadUpload,
     OrganizationMembership,
+    is_attendance_check_in_late,
 )
+from .attendance_status import get_daily_status
 from .forms import (
     EmployeeForm,
     ManualAttendanceForm,
@@ -1065,7 +1067,11 @@ def dashboard_view(request):
     workday_start = settings_obj.workday_start
 
     def record_is_late(record):
-        return timezone.localtime(record.check_in_time, company_tz).time() >= late_threshold
+        return is_attendance_check_in_late(
+            record.check_in_time,
+            organization,
+            late_threshold,
+        )
 
     attendance_status = request.GET.get('attendance_status', '').strip().lower()
     if attendance_status not in ['present', 'late', 'absent']:
@@ -1100,7 +1106,16 @@ def dashboard_view(request):
         **organization_date_range_filter('check_in_time', today, organization),
     ).select_related('employee__category', 'employee__department')
 
-    present_count = todays_records.values('employee_id').distinct().count()
+    daily_status = get_daily_status(organization, today)
+    daily_status_by_employee = {
+        row['id']: row for row in daily_status['employees']
+    }
+    dashboard_employee_id_set = set(dashboard_employee_ids)
+    scoped_statuses = [
+        row for employee_id, row in daily_status_by_employee.items()
+        if employee_id in dashboard_employee_id_set
+    ]
+    present_count = sum(row['status'] in ('present', 'late') for row in scoped_statuses)
     checked_in_count = todays_records.filter(check_out_time__isnull=True).count()
     checked_out_count = todays_records.filter(check_out_time__isnull=False).count()
     today_record_rows = list(todays_records.order_by('-check_in_time'))
@@ -1108,20 +1123,15 @@ def dashboard_view(request):
     for record in today_record_rows:
         latest_records_by_employee.setdefault(record.employee_id, record)
     late_employee_ids = {
-        employee_id for employee_id, record in latest_records_by_employee.items()
-        if record_is_late(record)
+        row['id'] for row in scoped_statuses if row['status'] == 'late'
     }
     late_count = len(late_employee_ids)
 
-    excused_employee_ids = set(AttendanceException.objects.filter(
-        organization=organization,
-        employee_id__in=dashboard_employee_ids,
-        start_date__lte=today,
-        end_date__gte=today,
-        employee__is_active=True,
-    ).values_list('employee_id', flat=True)) - set(latest_records_by_employee)
-    approved_exception_count = len(excused_employee_ids)
-    no_checkin_count = max(total_employees - present_count - approved_exception_count, 0)
+    on_leave_employee_ids = {
+        row['id'] for row in scoped_statuses if row['status'] == 'on_leave'
+    }
+    approved_exception_count = len(on_leave_employee_ids)
+    no_checkin_count = sum(row['status'] == 'absent' for row in scoped_statuses)
     absent_count = no_checkin_count
 
     # Recent activity
@@ -1141,7 +1151,7 @@ def dashboard_view(request):
                 'status_color': 'warning' if employee.pk in late_employee_ids else 'success',
             })
     elif attendance_status == 'absent':
-        accounted_employee_ids = set(latest_records_by_employee) | excused_employee_ids
+        accounted_employee_ids = set(latest_records_by_employee) | on_leave_employee_ids
         for employee in active_employees.exclude(pk__in=accounted_employee_ids).order_by('first_name', 'last_name'):
             attendance_people.append({
                 'employee': employee,
@@ -1168,22 +1178,29 @@ def dashboard_view(request):
     anniversaries_this_week.sort(key=lambda x: x['days_until'])
 
     # Per-category breakdown
+    employee_ids_by_category = {}
+    for employee_id, category_id in active_employees.values_list('id', 'category_id'):
+        employee_ids_by_category.setdefault(category_id, set()).add(employee_id)
     category_stats = []
     for category in Category.objects.filter(organization=organization).order_by('name'):
-        total_in_category = active_employees.filter(category=category).count()
-        present_in_category = todays_records.filter(employee__category=category).values('employee_id').distinct().count()
-        late_in_category = len({employee_id for employee_id in late_employee_ids if latest_records_by_employee[employee_id].employee.category_id == category.pk})
-        excused_in_category = AttendanceException.objects.filter(
-            organization=organization, employee__category=category,
-            employee_id__in=dashboard_employee_ids,
-            employee__is_active=True, start_date__lte=today, end_date__gte=today,
-        ).exclude(employee_id__in=latest_records_by_employee).values('employee_id').distinct().count()
+        category_statuses = [
+            daily_status_by_employee[employee_id]
+            for employee_id in employee_ids_by_category.get(category.pk, set())
+        ]
+        total_in_category = len(category_statuses)
+        present_in_category = sum(
+            row['status'] in ('present', 'late') for row in category_statuses
+        )
+        late_in_category = sum(row['status'] == 'late' for row in category_statuses)
+        absent_in_category = sum(
+            row['status'] == 'absent' for row in category_statuses
+        )
         category_stats.append({
             'category': category,
             'total': total_in_category,
             'present': present_in_category,
             'late': late_in_category,
-            'absent': max(total_in_category - present_in_category - excused_in_category, 0),
+            'absent': absent_in_category,
         })
 
     # Use actual records for the recent check-in trend. No absence is inferred
@@ -1243,13 +1260,20 @@ def dashboard_view(request):
     department_attendance = []
     for item in department_members.values():
         employee_ids = item['ids']
-        excused_ids = employee_ids & excused_employee_ids
-        checked_ids = employee_ids & set(latest_records_by_employee)
-        eligible = max(len(employee_ids) - len(excused_ids), 0)
-        rate = round(len(checked_ids) / eligible * 100) if eligible else None
+        department_statuses = [
+            daily_status_by_employee[employee_id] for employee_id in employee_ids
+        ]
+        on_leave_count = sum(
+            row['status'] == 'on_leave' for row in department_statuses
+        )
+        present_count_for_department = sum(
+            row['status'] in ('present', 'late') for row in department_statuses
+        )
+        eligible = max(len(employee_ids) - on_leave_count, 0)
+        rate = round(present_count_for_department / eligible * 100) if eligible else None
         department_attendance.append({
             'name': item['department'].name,
-            'present': len(checked_ids),
+            'present': present_count_for_department,
             'eligible': eligible,
             'rate': rate,
         })
@@ -1471,11 +1495,19 @@ def category_dashboard(request, code):
     ).select_related('employee__category', 'employee__department')
 
     total_employees = active_category_employees.count()
-    present_count = todays_records.values('employee_id').distinct().count()
+    daily_status = get_daily_status(organization, today)
+    category_employee_ids = set(active_category_employees.values_list('id', flat=True))
+    category_statuses = [
+        row for row in daily_status['employees']
+        if row['id'] in category_employee_ids
+    ]
+    present_count = sum(
+        row['status'] in ('present', 'late') for row in category_statuses
+    )
     checked_in_count = todays_records.filter(check_out_time__isnull=True).count()
     checked_out_count = todays_records.filter(check_out_time__isnull=False).count()
-    late_count = count_distinct_late_employees(todays_records)
-    absent_count = max(total_employees - present_count, 0)
+    late_count = sum(row['status'] == 'late' for row in category_statuses)
+    absent_count = sum(row['status'] == 'absent' for row in category_statuses)
     metric_trends = build_recent_dashboard_trends(
         organization,
         today,
