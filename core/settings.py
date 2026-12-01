@@ -315,3 +315,16 @@ except json.JSONDecodeError as exc:
 if not isinstance(MAILBOX_ENCRYPTION_KEYS, dict):
     raise ImproperlyConfigured('MAILBOX_ENCRYPTION_KEYS must be a JSON object keyed by key ID.')
 MAILBOX_ENCRYPTION_CURRENT_KEY_ID = os.getenv('MAILBOX_ENCRYPTION_CURRENT_KEY_ID', '')
+
+# Digi AI assistant. Visible name: "Digi AI"; internal name: DGAI.
+# Environment only; never hard-code or log these values.
+DGAI_ENABLED = _env_bool("DGAI_ENABLED", default=False)
+DGAI_PROVIDER = _env_str("DGAI_PROVIDER", default="groq") or "groq"
+DGAI_API_KEY = _env_str("DGAI_API_KEY", default="") or ""
+DGAI_MODEL = _env_str("DGAI_MODEL", default="") or ""
+DGAI_BASE_URL = (
+    _env_str("DGAI_BASE_URL", default="https://api.groq.com/openai/v1")
+    or "https://api.groq.com/openai/v1"
+)
+DGAI_USER_DAILY_LIMIT = _env_int("DGAI_USER_DAILY_LIMIT", default=30)
+DGAI_COMPANY_DAILY_LIMIT = _env_int("DGAI_COMPANY_DAILY_LIMIT", default=200)

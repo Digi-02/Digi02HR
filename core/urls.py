@@ -87,8 +87,10 @@ class RateLimitedPasswordResetView(auth_views.PasswordResetView):
         email.send(fail_silently=False)
 
 from attendance import platform as platform_views
+from attendance.dgai import views as dgai_views
 
 urlpatterns = [
+    path('dgai/message/', dgai_views.dgai_message, name='dgai_message'),
     path('platform/', platform_views.overview, name='platform_overview'),
     path('platform/companies/', platform_views.company_list, name='platform_companies'),
     path('platform/companies/create/', platform_views.company_create, name='platform_company_create'),

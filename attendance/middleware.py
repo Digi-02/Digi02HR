@@ -9,6 +9,9 @@ class ActiveOrganizationMembershipMiddleware:
         '/platform/', '/login/', '/logout/', '/welcome/', '/password-reset/',
         '/password-change/', '/reset/', '/set-password/', '/static/',
         '/api/v1/technical-command/', '/o/', '/no-active-company/',
+        # The Digi AI endpoint returns JSON 403/404 itself instead of the
+        # HTML "no active company" redirect.
+        '/dgai/',
     )
     EXEMPT_EXACT = {'/', '/no-active-company'}
 
