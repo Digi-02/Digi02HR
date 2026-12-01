@@ -1,4 +1,4 @@
-"""Tests for the Digi AI backend (Phase 1A).
+"""Tests for Digi AI: backend endpoint and chat page.
 
 The provider is always mocked; no real network call is made.
 """
@@ -7,6 +7,7 @@ import json
 import logging
 import urllib.error
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -21,6 +22,7 @@ from attendance.models import (
     Organization,
     OrganizationMembership,
 )
+from attendance.shell import build_navigation
 
 from .prompts import SYSTEM_PROMPT
 from .providers import (
@@ -588,3 +590,155 @@ class GroqProviderTests(TestCase):
         ])
         with self.assertRaises(ProviderError):
             self.provider(opener).send(self.history(), SYSTEM_PROMPT)
+
+
+@override_settings(**API_SETTINGS)
+class DgaiPageTests(TestCase):
+    """The chat page, its navigation entry, and client-side rendering rules."""
+
+    PAGE_URL = "/dgai/"
+    ATTENDANCE_DIR = Path(__file__).resolve().parents[1]
+    JS_PATH = ATTENDANCE_DIR / "static" / "attendance" / "dgai-chat.js"
+    TEMPLATE_PATH = ATTENDANCE_DIR / "templates" / "attendance" / "dgai.html"
+
+    def setUp(self):
+        cache.clear()
+        self.org = make_org("dgai-page-org")
+        self.owner = make_user(self.org, "owner", "dgai-page-owner")
+
+    def client_for(self, user):
+        client = Client()
+        client.force_login(user)
+        return client
+
+    def static_source(self, path):
+        return path.read_text(encoding="utf-8")
+
+    def test_owner_sees_page_and_nav_link(self):
+        client = self.client_for(self.owner)
+        response = client.get(self.PAGE_URL)
+        self.assertEqual(response.status_code, 200)
+
+        html = response.content.decode("utf-8")
+        self.assertIn("<title>Digi AI | DIGI HR</title>", html)
+        self.assertIn("Digi AI cannot see company data yet.", html)
+        self.assertIn('data-chat-url="/dgai/message/"', html)
+        self.assertIn('id="dgaiNewChat"', html)
+        self.assertIn('id="dgaiSend"', html)
+        self.assertIn('id="dgaiInput"', html)
+        self.assertIn("Thinking...", self.static_source(self.JS_PATH))
+
+        _sections, page_map = build_navigation(self.owner, self.org)
+        self.assertIn("dgai", page_map)
+        self.assertEqual(page_map["dgai"]["label"], "Digi AI")
+        self.assertEqual(page_map["dgai"]["url"], "/dgai/")
+
+        dashboard = client.get("/dashboard/")
+        self.assertEqual(dashboard.status_code, 200)
+        dashboard_html = dashboard.content.decode("utf-8")
+        self.assertIn('href="/dgai/"', dashboard_html)
+        self.assertIn("Digi AI", dashboard_html)
+
+    def test_hr_admin_sees_page(self):
+        hr = make_user(self.org, "hr_admin", "dgai-page-hr")
+        response = self.client_for(hr).get(self.PAGE_URL)
+        self.assertEqual(response.status_code, 200)
+
+    def test_disallowed_roles_get_404_and_no_nav_link(self):
+        for role in ("manager", "payroll_officer", "employee", "viewer"):
+            user = make_user(self.org, role, f"dgai-page-{role}")
+            response = self.client_for(user).get(self.PAGE_URL)
+            self.assertEqual(response.status_code, 404, role)
+            _sections, page_map = build_navigation(user, self.org)
+            self.assertNotIn("dgai", page_map, role)
+
+    def test_inactive_membership_gets_404(self):
+        user = make_user(self.org, "owner", "dgai-page-inactive", active=False)
+        response = self.client_for(user).get(self.PAGE_URL)
+        self.assertEqual(response.status_code, 404)
+
+    def test_anonymous_is_redirected_to_login(self):
+        response = Client().get(self.PAGE_URL)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/login/"))
+
+    def test_disabled_hides_nav_and_returns_404(self):
+        with self.settings(DGAI_ENABLED=False):
+            response = self.client_for(self.owner).get(self.PAGE_URL)
+            self.assertEqual(response.status_code, 404)
+            _sections, page_map = build_navigation(self.owner, self.org)
+            self.assertNotIn("dgai", page_map)
+
+    def test_missing_configuration_hides_nav_and_returns_404(self):
+        cases = (
+            {"DGAI_API_KEY": ""},
+            {"DGAI_MODEL": ""},
+            {"DGAI_BASE_URL": "http://api.groq.com/openai/v1"},
+            {"DGAI_PROVIDER": "unknown"},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=overrides), self.settings(**overrides):
+                response = self.client_for(self.owner).get(self.PAGE_URL)
+                self.assertEqual(response.status_code, 404)
+                _sections, page_map = build_navigation(self.owner, self.org)
+                self.assertNotIn("dgai", page_map)
+
+    def test_api_key_never_appears_in_page_or_context(self):
+        response = self.client_for(self.owner).get(self.PAGE_URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(KEY, response.content.decode("utf-8"))
+        if response.context is not None:
+            context_blob = " ".join(str(layer) for layer in response.context)
+            self.assertNotIn(KEY, context_blob)
+            context_keys = {
+                str(key).lower()
+                for layer in response.context
+                for key in layer
+            }
+            self.assertFalse(any("dgai_api_key" in key for key in context_keys))
+        self.assertNotIn(KEY, self.static_source(self.JS_PATH))
+        self.assertNotIn(KEY, self.static_source(self.TEMPLATE_PATH))
+
+    def test_visible_name_is_digi_ai_and_never_dgai(self):
+        html = self.client_for(self.owner).get(self.PAGE_URL).content.decode("utf-8")
+        self.assertIn("Digi AI", html)
+        self.assertNotIn("DGAI", html)
+
+        _sections, page_map = build_navigation(self.owner, self.org)
+        self.assertIn("Digi AI", page_map["dgai"]["label"])
+        self.assertNotIn("DGAI", page_map["dgai"]["label"])
+
+        self.assertIn("You are Digi AI", SYSTEM_PROMPT)
+        self.assertNotIn("DGAI", SYSTEM_PROMPT)
+        self.assertNotIn("DGAI", self.static_source(self.TEMPLATE_PATH))
+        self.assertNotIn("DGAI", self.static_source(self.JS_PATH))
+
+    def test_script_reply_is_rendered_as_inert_text(self):
+        # The client inserts every message with textContent. If a reply contains
+        # markup, the browser must treat it as characters, not HTML.
+        js = self.static_source(self.JS_PATH)
+        for unsafe in (
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+        ):
+            self.assertNotIn(unsafe, js)
+        self.assertIn("textContent", js)
+
+        template = self.static_source(self.TEMPLATE_PATH)
+        self.assertNotIn("|safe", template)
+
+        reply = "<script>alert(1)</script>"
+        fake = FakeProvider(reply=reply)
+        with patch_provider(fake):
+            response = self.client_for(self.owner).post(
+                "/dgai/message/",
+                data=json.dumps({"message": "hello"}),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertEqual(response.json()["reply"], reply)
+

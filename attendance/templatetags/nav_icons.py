@@ -120,6 +120,10 @@ ICON_PATHS = {
         "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z",
         "M14 2v6h6",
     ],
+    "bi-stars": [
+        "m12 3 1.9 4.6 4.6 1.9-4.6 1.9L12 16l-1.9-4.6-4.6-1.9 4.6-1.9z",
+        "M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
+    ],
 }
 
 ICON_ALIASES = {
@@ -161,6 +165,7 @@ ICON_NAMES = {
     "bi-star-fill": "star",
     "bi-box-arrow-up-right": "open_in_new",
     "bi-file-earmark": "description",
+    "bi-stars": "auto_awesome",
 }
 
 

@@ -11,22 +11,22 @@ import json
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
+from django.shortcuts import render
 
 from attendance.organization import get_active_organization
 from attendance.views import write_audit_log
 
+from .access import ALLOWED_ROLES, is_configured, is_enabled, user_can_use_dgai
 from .limits import check_and_consume
 from .prompts import SYSTEM_PROMPT
 from .providers import (
     PROVIDER_ERROR_MESSAGE,
     ProviderError,
-    allowed_base_url,
     get_provider,
     redact_secret,
 )
 
-ALLOWED_ROLES = {"owner", "hr_admin"}
 MAX_MESSAGE_CHARS = 1000
 MAX_HISTORY_ITEMS = 10
 MAX_HISTORY_CONTENT_CHARS = 2000
@@ -44,16 +44,8 @@ def _error(message, status):
 
 
 def _configured():
-    """The feature is available only when fully configured over HTTPS."""
-    if not getattr(settings, "DGAI_ENABLED", False):
-        return False
-    if not (getattr(settings, "DGAI_API_KEY", "") or "").strip():
-        return False
-    if not (getattr(settings, "DGAI_MODEL", "") or "").strip():
-        return False
-    if (getattr(settings, "DGAI_PROVIDER", "groq") or "groq").strip().lower() != "groq":
-        return False
-    return allowed_base_url(getattr(settings, "DGAI_BASE_URL", ""))
+    """The feature is available only when switched on and fully configured."""
+    return is_enabled() and is_configured()
 
 
 def _audit(request, organization, outcome, *, message_chars, history_count):
@@ -194,3 +186,16 @@ def dgai_message(request):
         history_count=history_count,
     )
     return JsonResponse({"reply": redact_secret(reply)})
+
+
+@login_required
+def dgai_page(request):
+    """Render the Digi AI chat page for owners and HR admins only.
+
+    A missing organisation, a disallowed role, or a disabled/unconfigured
+    feature all render as 404 so the page does not advertise its existence.
+    """
+    organization = get_active_organization(request)
+    if not user_can_use_dgai(request.user, organization):
+        raise Http404("Digi AI is not available.")
+    return render(request, "attendance/dgai.html", {"organization": organization})

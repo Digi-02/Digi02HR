@@ -15,6 +15,7 @@ from django.urls import NoReverseMatch, reverse
 from django.views.decorators.http import require_POST
 
 from .models import FavoritePage, OrganizationMembership
+from .dgai.access import user_can_use_dgai
 from .organization import (
     get_active_organization,
     user_has_hr_access,
@@ -91,6 +92,15 @@ NAV_SECTIONS = (
                 match=("dashboard", "category_dashboard", "manager_dashboard", "manager_team"),
                 access=("hr", "manager", "viewer"),
                 keywords="home dashboard overview",
+            ),
+            NavItem(
+                key="dgai",
+                label="Digi AI",
+                icon="bi-stars",
+                url_name="dgai_page",
+                match=("dgai_page",),
+                access=("dgai",),
+                keywords="ai assistant chat digi help",
             ),
         ),
     ),
@@ -373,7 +383,7 @@ NAV_SECTIONS = (
 
 def _access_flags(user, organization):
     if organization is None:
-        return {"self_service": False, "hr": False, "manager": False, "payroll": False, "viewer": False, "digidoc": False, "personal_letterhead": False, "work_mail": False}
+        return {"self_service": False, "hr": False, "manager": False, "payroll": False, "viewer": False, "digidoc": False, "personal_letterhead": False, "work_mail": False, "dgai": False}
     employee = getattr(user, "employee_profile", None)
     active_profile_membership = bool(
         user.is_authenticated and employee and organization
@@ -390,6 +400,7 @@ def _access_flags(user, organization):
         "viewer": user_has_viewer_access(user, organization),
         "digidoc": user_has_digidoc_access(user, organization),
         "work_mail": user_has_work_mail_access(user, organization),
+        "dgai": user_can_use_dgai(user, organization),
         "personal_letterhead": bool(user.is_authenticated and organization and OrganizationMembership.objects.filter(user=user, organization=organization, is_active=True, role__in={"owner", "hr_admin", "manager", "payroll_officer", "employee"}, can_use_personal_letterhead=True).exists()),
     }
 
