@@ -18,6 +18,7 @@ from django.shortcuts import render
 from attendance.organization import get_active_organization
 from attendance.views import write_audit_log
 
+from . import attendance_tools
 from .access import (
     is_configured,
     is_enabled,

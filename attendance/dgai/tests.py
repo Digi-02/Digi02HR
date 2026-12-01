@@ -848,7 +848,11 @@ class DgaiToolFrameworkTests(TestCase):
         manager = make_user(self.org, "manager", "dgai-tools-manager")
         with temporary_tool(tool):
             definitions = openai_tool_definitions(self.owner, self.org)
-            self.assertEqual(definitions[0]["function"]["name"], "test_read")
+            advertised_names = {
+                definition["function"]["name"]
+                for definition in definitions
+            }
+            self.assertIn("test_read", advertised_names)
             self.assertEqual(openai_tool_definitions(manager, self.org), [])
             with self.assertRaises(ToolValidationError):
                 validate_tool_call("test_read", {}, manager, self.org)

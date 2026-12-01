@@ -212,6 +212,32 @@ class DailyAttendanceStatusTests(TestCase):
         self.assertEqual(employees_by_name['Ada Uche']['status'], 'absent')
         self.assertNotIn('Inactive Demo', employees_by_name)
 
+    def test_inactive_employees_are_opt_in_and_do_not_change_active_totals(self):
+        default_result = get_daily_status(self.organization, self.day)
+        inclusive_result = get_daily_status(
+            self.organization,
+            self.day,
+            include_inactive=True,
+        )
+
+        self.assertNotIn(
+            self.inactive_employee.pk,
+            {row['id'] for row in default_result['employees']},
+        )
+        self.assertIn(
+            self.inactive_employee.pk,
+            {row['id'] for row in inclusive_result['employees']},
+        )
+        self.assertEqual(inclusive_result['totals'], default_result['totals'])
+        self.assertEqual(
+            next(
+                row['status']
+                for row in inclusive_result['employees']
+                if row['id'] == self.inactive_employee.pk
+            ),
+            'late',
+        )
+
     def test_statuses_are_tenant_isolated(self):
         other_organization = Organization.objects.create(
             name='Other Demo Company',
