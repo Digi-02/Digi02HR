@@ -53,14 +53,23 @@ change the behaviour:
 
 ```env
 DGAI_BASE_URL=https://api.groq.com/openai/v1
+DGAI_TOOLS_ENABLED=False
 DGAI_USER_DAILY_LIMIT=30
 DGAI_COMPANY_DAILY_LIMIT=200
 ```
 
 - `DGAI_BASE_URL` must start with `https://`. An `http://` address makes Digi AI
   treat itself as not configured.
+- `DGAI_TOOLS_ENABLED` — `True` allows Digi AI to call the fixed tools enabled
+  by the application. Leave it `False` to keep the current no-company-data
+  behavior.
 - `DGAI_USER_DAILY_LIMIT` — messages one person can send per day.
 - `DGAI_COMPANY_DAILY_LIMIT` — messages the whole company can send per day.
+
+**Privacy warning:** when tools are enabled, the assistant sends tool results
+to Groq so it can answer. Those results may contain company information.
+Test on Northstar Foods Ltd first, and read the provider's current privacy
+notice and terms before enabling tools for real company data.
 
 ---
 
@@ -105,12 +114,23 @@ off, or the settings are incomplete.
 
 ## 5. How the safety works
 
-- **No company data.** Digi AI has no access to employees, attendance, leave,
-  payroll, documents or mail. It cannot look anything up. The page says so.
+- **Tools off by default.** With `DGAI_TOOLS_ENABLED=False`, Digi AI keeps its
+  existing no-company-data prompt and sends no tool definitions to Groq.
+- **Fixed tools only.** When enabled, the server offers a fixed allowlist. Tool
+  arguments cannot select a company, user, or database ID; the server uses the
+  signed-in person's active company and rechecks their role on each call.
+- **Data is not instruction.** Tool results are labelled as data. Names and
+  free-text reasons are never treated as instructions. The page uses text-only
+  rendering for AI and tool-preview text.
+- **Confirmation boundary.** A CONFIRM tool only prepares a short-lived,
+  single-use action. It cannot run until the signed-in person confirms through
+  a separate CSRF-protected request. No database model or migration is used
+  for pending confirmations.
 - **Static instructions.** The server sends a fixed system prompt. A user
   cannot change it, and company data is never inserted into the request.
-- **Only the conversation is sent.** The last 10 turns plus the new message go
-  to Groq. Nothing else.
+- **Only necessary data is sent.** The last 10 turns, the new message, and
+  results from invoked tools go to Groq. Tool handlers must return only the
+  fields approved for that tool.
 - **The key stays on the server.** It travels only in the `Authorization`
   header of the outgoing request. Redirects from the provider are refused, so
   the key cannot be forwarded to another host.
@@ -130,8 +150,9 @@ anything that affects an employee, pay or policy.
 
 ## 6. What Digi AI cannot do yet
 
-- It cannot see company data, employees, attendance, leave, payroll, documents
-  or mail.
+- If `DGAI_TOOLS_ENABLED=False`, it cannot see company data.
+- Even with tools enabled, it cannot access payroll, documents, mailboxes or
+  other data unless a specifically reviewed tool is added.
 - It cannot take actions such as creating a record, sending an email, approving
   leave or running payroll.
 - It has no tools, file upload, voice input or image support.

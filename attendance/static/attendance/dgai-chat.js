@@ -13,11 +13,17 @@
     var newChatButton = document.getElementById('dgaiNewChat');
     var statusLabel = document.getElementById('dgaiStatus');
     var chatUrl = root.getAttribute('data-chat-url');
+    var confirmUrl = root.getAttribute('data-confirm-url');
+    var cancelUrl = root.getAttribute('data-cancel-url');
+    var pendingActions = document.getElementById('dgaiPendingActions');
+    var toolsEnabled = root.getAttribute('data-tools-enabled') === 'true';
 
     var history = [];
     var busy = false;
 
-    var WELCOME = 'Hi, I am Digi AI. Ask me about general HR practice, or ask me to draft a message or outline a policy. I cannot see company data yet.';
+    var WELCOME = toolsEnabled
+        ? 'Hi, I am Digi AI. I can read attendance and prepare actions. Anything that changes data needs your confirmation.'
+        : 'Hi, I am Digi AI. Ask me about general HR practice, or ask me to draft a message or outline a policy. I cannot see company data yet.';
     var ERROR_LIMIT = "You have reached today's Digi AI limit. Please try again tomorrow.";
     var ERROR_FORBIDDEN = 'You do not have access to Digi AI.';
     var ERROR_UNAVAILABLE = 'Digi AI is not available right now.';
@@ -125,6 +131,11 @@
         while (list.firstChild) {
             list.removeChild(list.firstChild);
         }
+        if (pendingActions) {
+            while (pendingActions.firstChild) {
+                pendingActions.removeChild(pendingActions.firstChild);
+            }
+        }
         history = [];
         addMessage('assistant', WELCOME);
         setStatus('Ready');
@@ -135,6 +146,76 @@
         if (focusInput && input) {
             input.focus();
         }
+    }
+
+    function submitAction(url, token, card, button) {
+        button.disabled = true;
+        fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRFToken': csrfToken()
+            },
+            body: JSON.stringify({ token: token })
+        })
+            .then(function (response) {
+                return response.json()
+                    .catch(function () { return {}; })
+                    .then(function (data) {
+                        return { ok: response.ok, status: response.status, data: data };
+                    });
+            })
+            .then(function (result) {
+                if (result.ok && result.data && typeof result.data.reply === 'string') {
+                    removeNode(card);
+                    addMessage('assistant', result.data.reply);
+                } else {
+                    button.disabled = false;
+                    addMessage('assistant', errorMessage(result.status), 'is-error');
+                }
+            })
+            .catch(function () {
+                button.disabled = false;
+                addMessage('assistant', ERROR_GENERIC, 'is-error');
+            });
+    }
+
+    function addPendingAction(action) {
+        if (!pendingActions || !action || typeof action.token !== 'string') {
+            return;
+        }
+        var card = document.createElement('section');
+        card.className = 'dgai-pending';
+        card.setAttribute('aria-label', 'Action confirmation');
+
+        var heading = document.createElement('strong');
+        heading.textContent = 'Review before continuing';
+        card.appendChild(heading);
+
+        var preview = document.createElement('pre');
+        preview.textContent = JSON.stringify(action.preview || {}, null, 2);
+        card.appendChild(preview);
+
+        var buttons = document.createElement('div');
+        buttons.className = 'dgai-pending__actions';
+        var confirmButton = document.createElement('button');
+        confirmButton.type = 'button';
+        confirmButton.textContent = 'Confirm';
+        confirmButton.addEventListener('click', function () {
+            submitAction(confirmUrl, action.token, card, confirmButton);
+        });
+        var cancelButton = document.createElement('button');
+        cancelButton.type = 'button';
+        cancelButton.textContent = 'Cancel';
+        cancelButton.addEventListener('click', function () {
+            submitAction(cancelUrl, action.token, card, cancelButton);
+        });
+        buttons.appendChild(confirmButton);
+        buttons.appendChild(cancelButton);
+        card.appendChild(buttons);
+        pendingActions.appendChild(card);
     }
 
     function sendMessage() {
@@ -181,6 +262,10 @@
                 if (result.ok && typeof reply === 'string' && reply) {
                     addMessage('assistant', reply);
                     history.push({ role: 'assistant', content: reply });
+                    var actions = result.data && result.data.pending_actions;
+                    if (Array.isArray(actions)) {
+                        actions.forEach(addPendingAction);
+                    }
                 } else {
                     addMessage('assistant', errorMessage(result.status), 'is-error');
                 }

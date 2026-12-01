@@ -307,6 +307,52 @@
         line-height: 17px;
     }
 
+    .dgai-pending {
+        margin: 0 16px 14px;
+        padding: 14px;
+        border: 1px solid var(--dgai-line);
+        border-radius: 12px;
+        background: #F7F9FA;
+        color: var(--dgai-ink);
+    }
+
+    .dgai-pending pre {
+        margin: 8px 0 12px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: inherit;
+        font-size: 12px;
+    }
+
+    .dgai-pending__actions {
+        display: flex;
+        gap: 8px;
+    }
+
+    .dgai-pending__actions button {
+        min-height: 34px;
+        padding: 0 12px;
+        border: 1px solid var(--dgai-line);
+        border-radius: 8px;
+        background: #FFFFFF;
+        color: var(--dgai-navy);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .dgai-pending__actions button:first-child {
+        border-color: var(--dgai-green);
+        background: var(--dgai-green);
+        color: #FFFFFF;
+    }
+
+    .dgai-pending__actions button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
     @media (max-width: 640px) {
         .dgai-page { gap: 14px; }
         .dgai-hero { padding: 18px; border-radius: 14px; }
@@ -334,14 +380,17 @@
 
 {% block content %}
 <div class="dgai-page" id="dgaiRoot"
-     data-chat-url="{% url 'dgai_message' %}">
+     data-chat-url="{% url 'dgai_message' %}"
+     data-confirm-url="{% url 'dgai_confirm_action' %}"
+     data-cancel-url="{% url 'dgai_cancel_action' %}"
+     data-tools-enabled="{{ tools_enabled|yesno:'true,false' }}">
     <section class="dgai-hero" aria-labelledby="dgaiHeading">
         <div>
             <span class="dgai-hero__eyebrow">
                 <span class="dgai-hero__dot" aria-hidden="true"></span> AI assistant
             </span>
             <h2 id="dgaiHeading">Digi AI</h2>
-            <p>Ask about general HR practice, draft a message, or outline a policy. Digi AI cannot see company data yet.</p>
+            <p>{% if tools_enabled %}Digi AI can read attendance and prepare actions. Anything that changes data needs your confirmation.{% else %}Ask about general HR practice, draft a message, or outline a policy. Digi AI cannot see company data yet.{% endif %}</p>
         </div>
         <div class="dgai-hero__mark" aria-hidden="true">
             <i class="bi bi-stars"></i>
@@ -361,6 +410,7 @@
         </div>
 
         <div class="dgai-messages" id="dgaiMessages" role="log" aria-live="polite" aria-relevant="additions"></div>
+        <div id="dgaiPendingActions" aria-live="polite"></div>
 
         <form class="dgai-composer" id="dgaiForm" novalidate>
             {% csrf_token %}
@@ -370,7 +420,7 @@
             <button type="submit" class="dgai-send" id="dgaiSend">Send</button>
         </form>
 
-        <p class="dgai-footnote">Chat history stays in this tab only and is lost when you refresh. Digi AI cannot see company data yet.</p>
+        <p class="dgai-footnote">Chat history stays in this tab only and is lost when you refresh. {% if tools_enabled %}Digi AI can read attendance and prepare actions. Anything that changes data needs your confirmation.{% else %}Digi AI cannot see company data yet.{% endif %}</p>
     </section>
 </div>
 {% endblock %}

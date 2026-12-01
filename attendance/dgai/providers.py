@@ -55,7 +55,7 @@ def redact_secret(text):
 
 
 class BaseProvider:
-    def send(self, messages, system_prompt) -> str:
+    def send(self, messages, system_prompt, *, tools=None, tool_choice=None):
         raise NotImplementedError
 
 
@@ -77,22 +77,29 @@ class GroqProvider(BaseProvider):
             return self._opener
         return urllib.request.build_opener(_RefuseRedirects)
 
-    def _payload(self, messages, system_prompt):
+    def _payload(self, messages, system_prompt, *, tools=None, tool_choice=None):
         conversation = [{"role": "system", "content": system_prompt}]
         for item in messages:
-            conversation.append({
-                "role": item["role"],
-                "content": item["content"],
-            })
-        return {
+            conversation.append(item.copy())
+        payload = {
             "model": self.model,
             "messages": conversation,
             "temperature": 0.3,
             "max_tokens": 600,
         }
+        if tools is not None:
+            payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
+        return payload
 
-    def send(self, messages, system_prompt):
-        body = json.dumps(self._payload(messages, system_prompt)).encode("utf-8")
+    def send(self, messages, system_prompt, *, tools=None, tool_choice=None):
+        body = json.dumps(self._payload(
+            messages,
+            system_prompt,
+            tools=tools,
+            tool_choice=tool_choice,
+        )).encode("utf-8")
         request = urllib.request.Request(
             self.endpoint,
             data=body,
@@ -138,9 +145,27 @@ class GroqProvider(BaseProvider):
             raise ProviderError("Provider returned invalid data.") from exc
 
         try:
-            content = payload["choices"][0]["message"]["content"]
+            message = payload["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderError("Provider returned invalid data.") from exc
+        if not isinstance(message, dict):
+            raise ProviderError("Provider returned invalid data.")
+
+        if tools is not None:
+            content = message.get("content")
+            tool_calls = message.get("tool_calls", [])
+            if content is None:
+                content = ""
+            if not isinstance(content, str):
+                raise ProviderError("Provider returned invalid data.")
+            if not isinstance(tool_calls, list):
+                raise ProviderError("Provider returned invalid data.")
+            return {
+                "content": content.strip(),
+                "tool_calls": tool_calls,
+            }
+
+        content = message.get("content")
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("Provider returned an empty reply.")
         return content.strip()

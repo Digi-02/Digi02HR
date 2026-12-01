@@ -319,6 +319,7 @@ MAILBOX_ENCRYPTION_CURRENT_KEY_ID = os.getenv('MAILBOX_ENCRYPTION_CURRENT_KEY_ID
 # Digi AI assistant. Visible name: "Digi AI"; internal name: DGAI.
 # Environment only; never hard-code or log these values.
 DGAI_ENABLED = _env_bool("DGAI_ENABLED", default=False)
+DGAI_TOOLS_ENABLED = _env_bool("DGAI_TOOLS_ENABLED", default=False)
 DGAI_PROVIDER = _env_str("DGAI_PROVIDER", default="groq") or "groq"
 DGAI_API_KEY = _env_str("DGAI_API_KEY", default="") or ""
 DGAI_MODEL = _env_str("DGAI_MODEL", default="") or ""

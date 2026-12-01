@@ -92,6 +92,8 @@ from attendance.dgai import views as dgai_views
 urlpatterns = [
     path('dgai/', dgai_views.dgai_page, name='dgai_page'),
     path('dgai/message/', dgai_views.dgai_message, name='dgai_message'),
+    path('dgai/confirm/', dgai_views.dgai_confirm_action, name='dgai_confirm_action'),
+    path('dgai/cancel/', dgai_views.dgai_cancel_action, name='dgai_cancel_action'),
     path('platform/', platform_views.overview, name='platform_overview'),
     path('platform/companies/', platform_views.company_list, name='platform_companies'),
     path('platform/companies/create/', platform_views.company_create, name='platform_company_create'),
