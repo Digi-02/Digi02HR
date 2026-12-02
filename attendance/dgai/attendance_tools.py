@@ -1,8 +1,6 @@
 """Read-only attendance tools available to Digi AI."""
 
-from datetime import timedelta
-
-from attendance.attendance_status import get_daily_status
+from attendance.attendance_status import get_daily_status, get_company_working_dates
 from attendance.models import Employee, organization_today
 
 from .registry import READ, Tool, ToolResult, register_tool
@@ -41,6 +39,7 @@ def _attendance_summary_today(_context, _arguments):
     return ToolResult(
         {
             "date": target_date.isoformat(),
+            "day_type": result["day_type"],
             "active": totals["active"],
             "present": totals["present"],
             "late": totals["late"],
@@ -142,18 +141,27 @@ def _employee_attendance(context, arguments):
     employee = matches[0]
     today = organization_today(organization)
     days = arguments.get("days", 30)
+    target_dates = get_company_working_dates(
+        organization,
+        today,
+        count=days,
+        max_calendar_days=days * 8,
+    )
+    working_days_covered = 0
     history = {
         "absent": [],
         "late": [],
         "on_leave": [],
     }
-    for offset in range(days - 1, -1, -1):
-        target_date = today - timedelta(days=offset)
+    for target_date in target_dates:
         result = get_daily_status(
             organization,
             target_date,
             include_inactive=True,
         )
+        if result["day_type"] != "working":
+            continue
+        working_days_covered += 1
         row = next(
             (item for item in result["employees"] if item["id"] == employee.pk),
             None,
@@ -164,6 +172,7 @@ def _employee_attendance(context, arguments):
     data = {
         "name": employee.full_name,
         "department": employee.department.name if employee.department_id else None,
+        "working_days_covered": working_days_covered,
         "absent": {"count": len(history["absent"]), "dates": history["absent"]},
         "late": {"count": len(history["late"]), "dates": history["late"]},
         "on_leave": {

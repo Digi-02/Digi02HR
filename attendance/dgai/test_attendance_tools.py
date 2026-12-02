@@ -1,5 +1,5 @@
 import json
-from datetime import date, time, timedelta
+from datetime import date, time
 from io import StringIO
 from unittest.mock import patch
 
@@ -18,6 +18,7 @@ from attendance.models import (
     AttendanceSettings,
     AuditLog,
     Category,
+    CompanyHoliday,
     Department,
     Employee,
     LeaveType,
@@ -211,6 +212,7 @@ class AttendanceToolTests(TestCase):
             self._tool_result(summary_provider),
             {
                 "date": TODAY.isoformat(),
+                "day_type": "working",
                 "active": 70,
                 "present": 15,
                 "late": 5,
@@ -256,7 +258,23 @@ class AttendanceToolTests(TestCase):
         self.assertEqual(by_name["Musa Bello"]["leave_type"], "Sick Leave")
         self.assertNotIn("reason", by_name["Musa Bello"])
 
-    def test_employee_history_uses_30_calendar_days_and_inactive_lookup(self):
+    def test_attendance_summary_reports_holiday_day_type_and_zero_absences(self):
+        CompanyHoliday.objects.create(
+            organization=self.organization,
+            date=TODAY,
+            name="Northstar Founders Day",
+        )
+
+        response, provider = self._call_tool("attendance_summary_today")
+
+        self.assertEqual(response.status_code, 200)
+        summary = self._tool_result(provider)
+        self.assertEqual(summary["day_type"], "holiday")
+        self.assertEqual(summary["absent"], 0)
+        self.assertEqual(summary["present"], 15)
+        self.assertEqual(summary["on_leave"], 2)
+
+    def test_employee_history_uses_30_workdays_and_inactive_lookup(self):
         history_response, history_provider = self._call_tool(
             "employee_attendance",
             {"employee_name": "Divine Ohien", "days": 30},
@@ -264,10 +282,11 @@ class AttendanceToolTests(TestCase):
         self.assertEqual(history_response.status_code, 200)
         history = self._tool_result(history_provider)
         self.assertEqual(history["name"], "Divine Ohien")
-        self.assertEqual(history["absent"]["count"], 10)
+        self.assertEqual(history["absent"]["count"], 3)
         self.assertEqual(history["late"]["count"], 2)
         self.assertEqual(history["on_leave"]["count"], 0)
-        self.assertEqual(len(history["absent"]["dates"]), 10)
+        self.assertEqual(history["working_days_covered"], 30)
+        self.assertEqual(len(history["absent"]["dates"]), 3)
 
         inactive_response, inactive_provider = self._call_tool(
             "employee_attendance",
@@ -290,12 +309,36 @@ class AttendanceToolTests(TestCase):
             for day in long_history[status]["dates"]
         ]
         self.assertTrue(history_dates)
-        self.assertTrue(all(TODAY - timedelta(days=89) <= day <= TODAY for day in history_dates))
+        self.assertEqual(long_history["working_days_covered"], 90)
+        self.assertTrue(all(day <= TODAY for day in history_dates))
         for status in ("absent", "late", "on_leave"):
             self.assertEqual(
                 long_history[status]["count"],
                 len(long_history[status]["dates"]),
             )
+
+    def test_employee_history_skips_company_holidays(self):
+        holiday_date = date(2026, 11, 30)
+        CompanyHoliday.objects.create(
+            organization=self.organization,
+            date=holiday_date,
+            name="Northstar Founders Day",
+        )
+
+        response, provider = self._call_tool(
+            "employee_attendance",
+            {"employee_name": "Divine Ohien", "days": 30},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        history = self._tool_result(provider)
+        self.assertEqual(history["working_days_covered"], 30)
+        reported_dates = {
+            day
+            for status in ("absent", "late", "on_leave")
+            for day in history[status]["dates"]
+        }
+        self.assertNotIn(holiday_date.isoformat(), reported_dates)
 
     def test_ambiguous_name_candidates_are_capped(self):
         for index in range(51):
@@ -364,6 +407,7 @@ class AttendanceToolTests(TestCase):
             self._tool_result(provider),
             {
                 "date": TODAY.isoformat(),
+                "day_type": "working",
                 "active": 1,
                 "present": 0,
                 "late": 0,

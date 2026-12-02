@@ -38,6 +38,7 @@ from .models import (
     AttendanceSettings,
     AttendanceException,
     AttendanceExceptionType,
+    CompanyHoliday,
     LeaveType,
     LeaveRequest,
     OnboardingStage,
@@ -69,6 +70,7 @@ from .forms import (
     DepartmentForm,
     CategoryForm,
     AttendanceSettingsForm,
+    CompanyHolidayForm,
     BirthdayMessageTemplateForm,
     LeaveTypeForm,
     LeaveRequestForm,
@@ -829,18 +831,46 @@ def organization_categories(request):
 def organization_attendance_settings(request):
     organization = get_active_organization(request)
     settings_obj = get_attendance_settings(organization)
+    form = AttendanceSettingsForm(instance=settings_obj)
+    holiday_form = CompanyHolidayForm(organization=organization)
 
     if request.method == 'POST':
-        form = AttendanceSettingsForm(request.POST, instance=settings_obj)
-        if form.is_valid():
-            form.save()
-            messages.success(request, 'Attendance settings have been updated.')
+        action = request.POST.get('action', 'save_settings')
+        if action == 'add_holiday':
+            holiday_form = CompanyHolidayForm(
+                request.POST,
+                organization=organization,
+            )
+            if holiday_form.is_valid():
+                holiday_form.save()
+                messages.success(request, 'Company holiday has been added.')
+                return redirect('organization_attendance_settings')
+        elif action == 'delete_holiday':
+            holiday_id = request.POST.get('holiday_id', '')
+            if not holiday_id.isdecimal():
+                return HttpResponse(status=400)
+            holiday = get_object_or_404(
+                CompanyHoliday,
+                organization=organization,
+                pk=holiday_id,
+            )
+            holiday.delete()
+            messages.success(request, 'Company holiday has been removed.')
             return redirect('organization_attendance_settings')
-    else:
-        form = AttendanceSettingsForm(instance=settings_obj)
-
+        elif action == 'save_settings':
+            form = AttendanceSettingsForm(request.POST, instance=settings_obj)
+            if form.is_valid():
+                form.save()
+                messages.success(request, 'Attendance settings have been updated.')
+                return redirect('organization_attendance_settings')
+        else:
+            return HttpResponse(status=400)
     context = {
         'form': form,
+        'holiday_form': holiday_form,
+        'company_holidays': CompanyHoliday.objects.filter(
+            organization=organization,
+        ),
         'organization': organization,
         'page_title': 'Attendance Settings',
     }
@@ -1151,8 +1181,10 @@ def dashboard_view(request):
                 'status_color': 'warning' if employee.pk in late_employee_ids else 'success',
             })
     elif attendance_status == 'absent':
-        accounted_employee_ids = set(latest_records_by_employee) | on_leave_employee_ids
-        for employee in active_employees.exclude(pk__in=accounted_employee_ids).order_by('first_name', 'last_name'):
+        absent_employee_ids = {
+            row['id'] for row in scoped_statuses if row['status'] == 'absent'
+        }
+        for employee in active_employees.filter(pk__in=absent_employee_ids).order_by('first_name', 'last_name'):
             attendance_people.append({
                 'employee': employee,
                 'record': None,
@@ -1269,7 +1301,11 @@ def dashboard_view(request):
         present_count_for_department = sum(
             row['status'] in ('present', 'late') for row in department_statuses
         )
-        eligible = max(len(employee_ids) - on_leave_count, 0)
+        eligible = (
+            max(len(employee_ids) - on_leave_count, 0)
+            if daily_status['day_type'] == 'working'
+            else 0
+        )
         rate = round(present_count_for_department / eligible * 100) if eligible else None
         department_attendance.append({
             'name': item['department'].name,
@@ -1393,6 +1429,7 @@ def dashboard_view(request):
         })
     context = {
         'today': today,
+        'day_type': daily_status['day_type'],
         'total_employees': total_employees,
         'inactive_employee_count': inactive_employee_count,
         'inactive_employee_rows': inactive_employee_rows,
@@ -1525,6 +1562,7 @@ def category_dashboard(request, code):
         'category': category,
         'organization': organization,
         'today': today,
+        'day_type': daily_status['day_type'],
         'total_employees': total_employees,
         'present_count': present_count,
         'checked_in_count': checked_in_count,

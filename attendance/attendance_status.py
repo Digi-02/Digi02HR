@@ -1,9 +1,10 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .models import (
     AttendanceRecord,
     AttendanceSettings,
+    CompanyHoliday,
     Employee,
     LeaveRequest,
     is_attendance_check_in_late,
@@ -12,10 +13,117 @@ from .models import (
 )
 
 
+def _validate_working_weekdays(working_weekdays):
+    if (
+        not isinstance(working_weekdays, list)
+        or not working_weekdays
+        or any(type(day) is not int or day not in range(7) for day in working_weekdays)
+    ):
+        raise ValueError('AttendanceSettings.working_weekdays must contain weekday numbers from 0 to 6.')
+
+
+def _day_type_for_date(organization, target_date, working_weekdays):
+    _validate_working_weekdays(working_weekdays)
+    holiday_dates = CompanyHoliday.objects.filter(
+        organization=organization,
+        date=target_date,
+    ).values_list('date', flat=True)
+    return _classify_calendar_date(
+        target_date,
+        working_weekdays,
+        set(holiday_dates),
+    )
+
+
+def _classify_calendar_date(target_date, working_weekdays, holiday_dates):
+    if target_date in holiday_dates:
+        return 'holiday'
+    if target_date.weekday() not in working_weekdays:
+        return 'weekend'
+    return 'working'
+
+
+def get_company_day_type(organization, target_date):
+    """Return whether a company date is a working day, weekend, or holiday."""
+    if isinstance(target_date, datetime) or not isinstance(target_date, date):
+        raise TypeError('target_date must be a date')
+
+    working_weekdays = AttendanceSettings.objects.filter(
+        organization=organization,
+    ).values_list('working_weekdays', flat=True).first()
+    if working_weekdays is None:
+        working_weekdays = AttendanceSettings().working_weekdays
+    _validate_working_weekdays(working_weekdays)
+    holiday_dates = CompanyHoliday.objects.filter(
+        organization=organization,
+        date=target_date,
+    ).values_list('date', flat=True)
+    return _classify_calendar_date(
+        target_date,
+        working_weekdays,
+        set(holiday_dates),
+    )
+
+
+def get_company_working_dates(
+    organization,
+    end_date,
+    *,
+    count,
+    max_calendar_days,
+):
+    """Return up to ``count`` recent company working dates, oldest first."""
+    if isinstance(end_date, datetime) or not isinstance(end_date, date):
+        raise TypeError('end_date must be a date')
+    if (
+        not isinstance(count, int)
+        or isinstance(count, bool)
+        or count < 1
+        or not isinstance(max_calendar_days, int)
+        or isinstance(max_calendar_days, bool)
+        or max_calendar_days < 1
+    ):
+        raise ValueError('count and max_calendar_days must be positive integers.')
+
+    working_weekdays = AttendanceSettings.objects.filter(
+        organization=organization,
+    ).values_list('working_weekdays', flat=True).first()
+    if working_weekdays is None:
+        working_weekdays = AttendanceSettings().working_weekdays
+    _validate_working_weekdays(working_weekdays)
+
+    start_date = end_date - timedelta(days=max_calendar_days - 1)
+    holiday_dates = set(CompanyHoliday.objects.filter(
+        organization=organization,
+        date__gte=start_date,
+        date__lte=end_date,
+    ).values_list('date', flat=True))
+    recent_dates = []
+    for offset in range(max_calendar_days):
+        target_date = end_date - timedelta(days=offset)
+        if _classify_calendar_date(
+            target_date,
+            working_weekdays,
+            holiday_dates,
+        ) == 'working':
+            recent_dates.append(target_date)
+            if len(recent_dates) == count:
+                break
+    return list(reversed(recent_dates))
+
+
 def get_daily_status(organization, target_date, *, include_inactive=False):
     """Return read-only daily statuses, optionally including inactive employees."""
     if isinstance(target_date, datetime) or not isinstance(target_date, date):
         raise TypeError('target_date must be a date')
+
+    settings_obj = AttendanceSettings.objects.filter(
+        organization=organization,
+    ).only('workday_start', 'late_threshold', 'working_weekdays').first()
+    if settings_obj is None:
+        settings_obj = AttendanceSettings()
+    working_weekdays = settings_obj.working_weekdays
+    day_type = _day_type_for_date(organization, target_date, working_weekdays)
 
     employees_query = Employee.objects.filter(organization=organization)
     if not include_inactive:
@@ -24,6 +132,7 @@ def get_daily_status(organization, target_date, *, include_inactive=False):
     if not employees:
         return {
             'employees': [],
+            'day_type': day_type,
             'totals': {
                 'active': 0,
                 'present': 0,
@@ -38,11 +147,6 @@ def get_daily_status(organization, target_date, *, include_inactive=False):
     active_employee_ids = {
         employee.pk for employee in employees if employee.is_active
     }
-    settings_obj = AttendanceSettings.objects.filter(
-        organization=organization,
-    ).only('workday_start', 'late_threshold').first()
-    if settings_obj is None:
-        settings_obj = AttendanceSettings()
     workday_start = settings_obj.workday_start
     late_threshold = settings_obj.late_threshold
 
@@ -98,6 +202,8 @@ def get_daily_status(organization, target_date, *, include_inactive=False):
                 )
         elif leave_request:
             status = 'on_leave'
+        elif day_type != 'working':
+            status = 'not_scheduled'
         else:
             status = 'absent'
 
@@ -121,4 +227,4 @@ def get_daily_status(organization, target_date, *, include_inactive=False):
         'on_leave': sum(row['status'] == 'on_leave' for row in active_rows),
         'absent': sum(row['status'] == 'absent' for row in active_rows),
     }
-    return {'employees': rows, 'totals': totals}
+    return {'employees': rows, 'day_type': day_type, 'totals': totals}

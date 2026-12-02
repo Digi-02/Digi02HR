@@ -79,6 +79,10 @@ def organization_date_range_filter(field_name, target_date, organization):
     }
 
 
+def default_working_weekdays():
+    return [0, 1, 2, 3, 4]
+
+
 def is_attendance_check_in_late(check_in_time, organization, late_threshold):
     local_check_in = check_in_time.astimezone(
         ZoneInfo(organization_timezone_name(organization))
@@ -1783,6 +1787,10 @@ class AttendanceSettings(models.Model):
     organization = models.OneToOneField(Organization, on_delete=models.CASCADE, related_name='attendance_settings')
     workday_start = models.TimeField(default=time(8, 0), help_text="Official workday start time.")
     late_threshold = models.TimeField(default=time(8, 30), help_text="Check-ins at or after this time are marked late.")
+    working_weekdays = models.JSONField(
+        default=default_working_weekdays,
+        help_text="Weekdays when employees are expected to work (Monday is 0).",
+    )
     birthday_reminder_days = models.PositiveSmallIntegerField(default=7)
     internship_reminder_days = models.PositiveSmallIntegerField(default=14)
     birthday_message_subject = models.CharField(
@@ -1827,3 +1835,27 @@ class AttendanceSettings(models.Model):
             defaults={'name': 'Digi02TechSystem'},
         )
         return cls.objects.create(organization=default_org)
+
+
+class CompanyHoliday(models.Model):
+    """A company-specific date that is not counted as a working day."""
+
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="company_holidays",
+    )
+    date = models.DateField()
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        ordering = ["date", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "date"],
+                name="unique_company_holiday_date",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.date:%Y-%m-%d})"

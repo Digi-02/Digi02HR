@@ -17,6 +17,7 @@ from .models import (
     AttendanceExceptionType,
     Organization,
     AttendanceSettings,
+    CompanyHoliday,
     LeaveType,
     LeaveRequest,
     OnboardingStage,
@@ -790,15 +791,72 @@ class CategoryForm(forms.ModelForm):
 
 
 class AttendanceSettingsForm(forms.ModelForm):
+    WEEKDAY_CHOICES = (
+        (0, 'Monday'),
+        (1, 'Tuesday'),
+        (2, 'Wednesday'),
+        (3, 'Thursday'),
+        (4, 'Friday'),
+        (5, 'Saturday'),
+        (6, 'Sunday'),
+    )
+
+    working_weekdays = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=True,
+        widget=forms.CheckboxSelectMultiple,
+        help_text='Choose the days employees are normally expected to work.',
+    )
+
     class Meta:
         model = AttendanceSettings
-        fields = ['workday_start', 'late_threshold', 'birthday_reminder_days', 'internship_reminder_days']
+        fields = [
+            'workday_start',
+            'late_threshold',
+            'working_weekdays',
+            'birthday_reminder_days',
+            'internship_reminder_days',
+        ]
         widgets = {
             'workday_start': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}),
             'late_threshold': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}),
             'birthday_reminder_days': forms.NumberInput(attrs={'class': 'form-control', 'min': 1}),
             'internship_reminder_days': forms.NumberInput(attrs={'class': 'form-control', 'min': 1}),
         }
+
+    def clean_working_weekdays(self):
+        return [int(day) for day in self.cleaned_data['working_weekdays']]
+
+
+class CompanyHolidayForm(forms.ModelForm):
+    class Meta:
+        model = CompanyHoliday
+        fields = ['date', 'name']
+        widgets = {
+            'date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
+            'name': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 100}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.organization = kwargs.pop('organization', None)
+        super().__init__(*args, **kwargs)
+
+    def clean_date(self):
+        holiday_date = self.cleaned_data['date']
+        if self.organization and CompanyHoliday.objects.filter(
+            organization=self.organization,
+            date=holiday_date,
+        ).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError('A holiday already exists for this date.')
+        return holiday_date
+
+    def save(self, commit=True):
+        holiday = super().save(commit=False)
+        if self.organization:
+            holiday.organization = self.organization
+        if commit:
+            holiday.save()
+        return holiday
 
 
 class BirthdayMessageTemplateForm(forms.ModelForm):

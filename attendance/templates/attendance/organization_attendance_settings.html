@@ -11,7 +11,7 @@
             <div class="card border-0">
                 <div class="card-header bg-white border-0 pt-4 px-4">
                     <h5 class="mb-1"><i class="bi bi-clock-history me-2"></i>{{ organization.name }} Attendance Policy</h5>
-                    <p class="text-muted mb-0">Controls lateness and reminder windows for the active organization.</p>
+                    <p class="text-muted mb-0">Controls work hours, working days and reminders for the active organization.</p>
                 </div>
                 <div class="card-body px-4 pb-4">
                     <form method="POST">
@@ -28,6 +28,14 @@
                                 <label class="form-label">Late Threshold</label>
                                 {{ form.late_threshold }}
                                 {% if form.late_threshold.errors %}<div class="text-danger small mt-1">{{ form.late_threshold.errors.0 }}</div>{% endif %}
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label">Working Weekdays</label>
+                                <div class="d-flex flex-wrap gap-3">
+                                    {{ form.working_weekdays }}
+                                </div>
+                                {% if form.working_weekdays.errors %}<div class="text-danger small mt-1">{{ form.working_weekdays.errors.0 }}</div>{% endif %}
+                                <div class="form-text">{{ form.working_weekdays.help_text }}</div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Birthday Reminder Days</label>
@@ -49,8 +57,44 @@
                             <button type="submit" class="btn btn-primary">
                                 <i class="bi bi-save me-1"></i> Save Settings
                             </button>
+                            <input type="hidden" name="action" value="save_settings">
                         </div>
                     </form>
+
+                    <hr class="my-4">
+                    <h6 class="mb-3">Company Holidays</h6>
+                    <form method="POST" class="row g-3 align-items-end mb-4">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="add_holiday">
+                        <div class="col-md-4">
+                            <label class="form-label" for="{{ holiday_form.date.id_for_label }}">Date</label>
+                            {{ holiday_form.date }}
+                            {% if holiday_form.date.errors %}<div class="text-danger small mt-1">{{ holiday_form.date.errors.0 }}</div>{% endif %}
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label" for="{{ holiday_form.name.id_for_label }}">Holiday name</label>
+                            {{ holiday_form.name }}
+                            {% if holiday_form.name.errors %}<div class="text-danger small mt-1">{{ holiday_form.name.errors.0 }}</div>{% endif %}
+                        </div>
+                        <div class="col-md-3">
+                            <button type="submit" class="btn btn-outline-primary w-100">Add Holiday</button>
+                        </div>
+                    </form>
+                    <div class="list-group">
+                        {% for holiday in company_holidays %}
+                            <div class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                                <span><strong>{{ holiday.date|date:"F j, Y" }}</strong> · {{ holiday.name }}</span>
+                                <form method="POST">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="delete_holiday">
+                                    <input type="hidden" name="holiday_id" value="{{ holiday.pk }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                                </form>
+                            </div>
+                        {% empty %}
+                            <div class="list-group-item text-muted">No company holidays have been added.</div>
+                        {% endfor %}
+                    </div>
                 </div>
             </div>
         </div>
