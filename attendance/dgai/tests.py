@@ -498,6 +498,22 @@ class DgaiEndpointTests(TestCase):
         self.assertIn("Digi AI", SYSTEM_PROMPT)
         self.assertNotIn("DGAI", SYSTEM_PROMPT)
 
+    def test_both_system_prompts_include_identity_and_response_rules(self):
+        from .prompts import TOOLS_SYSTEM_PROMPT
+
+        required_rules = (
+            "You are Digi AI, the assistant inside DIGI HR.",
+            "Do not state or guess which AI model, provider or company powers you",
+            "I don't have details about my technical setup. Your administrator can tell you.",
+            "Never describe DIGI HR's security, privacy, authentication or data-handling practices.",
+            "Answer short or ambiguous messages like 'okay' or 'thanks' with one short sentence.",
+            "Never claim a capability or fact you cannot verify from the tools.",
+        )
+        for prompt in (SYSTEM_PROMPT, TOOLS_SYSTEM_PROMPT):
+            for rule in required_rules:
+                with self.subTest(rule=rule):
+                    self.assertIn(rule, prompt)
+            self.assertNotIn("Groq", prompt)
 
 @override_settings(**API_TOOL_SETTINGS)
 class DgaiToolFrameworkTests(TestCase):
