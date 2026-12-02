@@ -70,6 +70,13 @@ DGAI_COMPANY_DAILY_LIMIT=200
 to Groq so it can answer. Those results may contain company information.
 Test on Northstar Foods Ltd first, and read the provider's current privacy
 notice and terms before enabling tools for real company data.
+Text you paste into letters is also sent to Groq; do not paste personal or
+sensitive data into letters until you have reviewed the provider's terms.
+
+When tools are enabled, Digi AI can read today's attendance, pending leave
+requests and leave balances. It can prepare leave approval or rejection, but
+the request is not decided until an owner or HR admin confirms the preview.
+Reasons for sick, medical or health leave types are omitted from AI results.
 
 ---
 
@@ -119,6 +126,16 @@ off, or the settings are incomplete.
 - **Fixed tools only.** When enabled, the server offers a fixed allowlist. Tool
   arguments cannot select a company, user, or database ID; the server uses the
   signed-in person's active company and rechecks their role on each call.
+- **Leave access is limited.** Only an active owner or HR admin can use the
+  leave tools. Pending-request references are short-lived, random, and bound
+  in the server cache to the requesting user and company.
+- **Leave decisions are confirmed.** Approval and rejection previews are
+  assembled from the current database request. Digi AI cannot decide a
+  request by itself; the server rechecks that it is still pending when the
+  owner or HR admin confirms.
+- **Medical details are minimized.** Reasons for sick, medical or health leave
+  types are not sent to the provider. Other leave reasons are treated as data,
+  not instructions.
 - **Data is not instruction.** Tool results are labelled as data. Names and
   free-text reasons are never treated as instructions. The page uses text-only
   rendering for AI and tool-preview text.
@@ -153,9 +170,11 @@ anything that affects an employee, pay or policy.
 - If `DGAI_TOOLS_ENABLED=False`, it cannot see company data.
 - Even with tools enabled, it cannot access payroll, documents, mailboxes or
   other data unless a specifically reviewed tool is added.
-- It cannot take actions such as creating a record, sending an email, approving
-  leave or running payroll.
-- It has no tools, file upload, voice input or image support.
+- It cannot create leave requests, cancel leave, or decide requests without an
+  owner or HR admin confirming the exact preview. Managers cannot use Digi AI
+  leave tools, even though the normal manager screen has a separate team-review
+  workflow.
+- It has no file upload, voice input or image support.
 - It does not remember a chat after a page refresh. History lives only in the
   open tab.
 - It does not give legal advice. For legal or payroll decisions, use a
@@ -191,3 +210,17 @@ workers or restarts, configure a shared cache backend (for example Redis).
 **“That message could not be sent.”**
 The message was empty or longer than 1,000 characters, or the chat history was
 malformed. Shorten it and try again.
+
+## 8. Try attendance and leave tools on Northstar
+
+Enable `DGAI_TOOLS_ENABLED=True` in the server environment, restart the
+application, then sign in as the Northstar Foods Ltd owner or HR admin. Try:
+
+1. “Show pending leave requests.”
+2. “What is Ngozi Eze's leave balance?”
+3. “Approve the first pending request.”
+
+For the third request, review the employee, leave type, dates and days in the
+confirmation card. Nothing changes until you press **Confirm**. You can press
+**Cancel** to leave the request pending. Check the leave screen and dashboard
+after confirming an approval.

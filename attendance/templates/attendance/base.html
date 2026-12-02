@@ -642,6 +642,10 @@ body.nav-open .sidebar-overlay { display: block; }
 }
     </style>
 
+    {% if shell_page_map.dgai and request.resolver_match.url_name != 'dgai_page' and request.resolver_match.url_name != 'digidoc_editor' %}
+    <link rel="stylesheet" href="{% static 'attendance/dgai.css' %}?v=20261202a">
+    <link rel="stylesheet" href="{% static 'attendance/dgai-widget.css' %}?v=20261202a">
+    {% endif %}
     {% block extra_css %}{% endblock %}
     {% if nav_styles %}
     <style>
@@ -931,6 +935,72 @@ body.nav-open .sidebar-overlay { display: block; }
     </div>
 
     <div class="visually-hidden" id="shellStatus" role="status" aria-live="polite"></div>
+
+    {% if shell_page_map.dgai and request.resolver_match.url_name != 'dgai_page' and request.resolver_match.url_name != 'digidoc_editor' %}
+    <div class="dgai-widget" id="dgaiWidget">
+        <button class="dgai-widget__bubble" id="dgaiWidgetToggle" type="button"
+                aria-label="Digi AI" aria-controls="dgaiWidgetPanel" aria-expanded="false"
+                title="Digi AI">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 2.5 14.2 9.8 21.5 12l-7.3 2.2L12 21.5l-2.2-7.3L2.5 12l7.3-2.2L12 2.5Z"></path>
+                <path d="m19 2 .8 2.2L22 5l-2.2.8L19 8l-.8-2.2L16 5l2.2-.8L19 2Z"></path>
+            </svg>
+        </button>
+        <aside class="dgai-widget__panel" id="dgaiWidgetPanel" role="dialog"
+               aria-modal="true" aria-labelledby="dgaiWidgetTitle" aria-hidden="true" inert>
+            <div class="dgai-page dgai-widget-chat" id="dgaiRoot"
+                 data-mode="widget"
+                 data-chat-url="{% url 'dgai_message' %}"
+                 data-confirm-url="{% url 'dgai_confirm_action' %}"
+                 data-cancel-url="{% url 'dgai_cancel_action' %}"
+                 data-chat-scope="{{ active_organization.pk|default:'global' }}"
+                 data-tools-enabled="{{ shell_dgai_tools_enabled|yesno:'true,false' }}">
+                <header class="dgai-header" id="dgaiHeader">
+                    <div class="dgai-header__identity">
+                        <span class="dgai-widget__orb-dot" aria-hidden="true"></span>
+                        <div class="dgai-header__copy">
+                            <h2 id="dgaiWidgetTitle">Digi AI</h2>
+                            <span class="dgai-chat__status" id="dgaiStatus" role="status" aria-live="polite">Ready</span>
+                        </div>
+                    </div>
+                    <div class="dgai-widget__header-actions">
+                        <button type="button" class="dgai-newchat" id="dgaiNewChat">New chat</button>
+                        <a class="dgai-widget__full-page" href="{% url 'dgai_page' %}">Open full page</a>
+                        <button type="button" class="dgai-widget__close" id="dgaiPanelClose"
+                                aria-label="Close Digi AI chat" title="Close chat">
+                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="m6 6 12 12M18 6 6 18"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </header>
+                <section class="dgai-welcome dgai-widget__welcome" id="dgaiWelcome"
+                         aria-label="Digi AI quick suggestions">
+                    <h3>How can I help?</h3>
+                    <div class="dgai-capabilities dgai-widget__suggestions" id="dgaiCapabilities"
+                         aria-label="Quick questions"></div>
+                </section>
+                <section class="dgai-messages" id="dgaiMessages" role="log" aria-live="polite"
+                         aria-relevant="additions" aria-label="Conversation" hidden></section>
+                <div class="dgai-pending-wrap" id="dgaiPendingActions" aria-live="polite"></div>
+                <form class="dgai-composer" id="dgaiForm" novalidate>
+                    {% csrf_token %}
+                    <label class="visually-hidden" for="dgaiInput">Message Digi AI</label>
+                    <textarea class="dgai-input" id="dgaiInput" name="message" rows="1" maxlength="8000"
+                              placeholder="Ask Digi AI..." autocomplete="off"></textarea>
+                    <button type="submit" class="dgai-send" id="dgaiSend" aria-label="Send message">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M12 19V5m-6 6 6-6 6 6"></path>
+                        </svg>
+                    </button>
+                </form>
+                <p class="dgai-footnote" id="dgaiFootnote">
+                    {% include 'attendance/partials/_dgai-note.html' with tools_enabled=shell_dgai_tools_enabled %}
+                </p>
+            </div>
+        </aside>
+    </div>
+    {% endif %}
 
     {{ shell_page_map|json_script:"shell-page-map" }}
     {{ nav_icon_names|json_script:"nav-icon-names" }}
@@ -1914,5 +1984,10 @@ body.nav-open .sidebar-overlay { display: block; }
     </script>
 
     {% block extra_js %}{% endblock %}
+    {% if shell_page_map.dgai and request.resolver_match.url_name != 'dgai_page' and request.resolver_match.url_name != 'digidoc_editor' %}
+    <script src="{% static 'attendance/dgai-markdown.js' %}?v=20261202a" defer></script>
+    <script src="{% static 'attendance/dgai-chat.js' %}?v=20261202a" defer></script>
+    <script src="{% static 'attendance/dgai-widget.js' %}?v=20261202a" defer></script>
+    {% endif %}
 </body>
 </html>

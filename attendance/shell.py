@@ -7,6 +7,7 @@ Only real, routed pages are registered here.
 
 from dataclasses import dataclass
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
@@ -535,6 +536,9 @@ def shell_context(request, organization=None):
         "shell_recent_storage_key": "digi02hr:recent:%s"
         % (organization.pk if organization is not None else "global"),
         "shell_unread_notifications": 0,
+        "shell_dgai_tools_enabled": bool(
+            getattr(settings, "DGAI_TOOLS_ENABLED", False)
+        ),
     }
 
 

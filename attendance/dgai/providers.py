@@ -55,7 +55,15 @@ def redact_secret(text):
 
 
 class BaseProvider:
-    def send(self, messages, system_prompt, *, tools=None, tool_choice=None):
+    def send(
+        self,
+        messages,
+        system_prompt,
+        *,
+        tools=None,
+        tool_choice=None,
+        max_tokens=600,
+    ):
         raise NotImplementedError
 
 
@@ -77,7 +85,15 @@ class GroqProvider(BaseProvider):
             return self._opener
         return urllib.request.build_opener(_RefuseRedirects)
 
-    def _payload(self, messages, system_prompt, *, tools=None, tool_choice=None):
+    def _payload(
+        self,
+        messages,
+        system_prompt,
+        *,
+        tools=None,
+        tool_choice=None,
+        max_tokens=600,
+    ):
         conversation = [{"role": "system", "content": system_prompt}]
         for item in messages:
             conversation.append(item.copy())
@@ -85,7 +101,7 @@ class GroqProvider(BaseProvider):
             "model": self.model,
             "messages": conversation,
             "temperature": 0.3,
-            "max_tokens": 600,
+            "max_tokens": max_tokens,
         }
         if tools is not None:
             payload["tools"] = tools
@@ -93,12 +109,21 @@ class GroqProvider(BaseProvider):
             payload["tool_choice"] = tool_choice
         return payload
 
-    def send(self, messages, system_prompt, *, tools=None, tool_choice=None):
+    def send(
+        self,
+        messages,
+        system_prompt,
+        *,
+        tools=None,
+        tool_choice=None,
+        max_tokens=600,
+    ):
         body = json.dumps(self._payload(
             messages,
             system_prompt,
             tools=tools,
             tool_choice=tool_choice,
+            max_tokens=max_tokens,
         )).encode("utf-8")
         request = urllib.request.Request(
             self.endpoint,

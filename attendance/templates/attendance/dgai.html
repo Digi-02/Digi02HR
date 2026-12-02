@@ -5,426 +5,62 @@
 {% block page_title %}Digi AI{% endblock %}
 
 {% block extra_css %}
-<style>
-    .dgai-page {
-        --dgai-navy: #0B1F3A;
-        --dgai-navy-soft: #12325A;
-        --dgai-green: #16A34A;
-        --dgai-green-dark: #12833C;
-        --dgai-mint: #E9F7EF;
-        --dgai-ink: #0F172A;
-        --dgai-muted: #64748B;
-        --dgai-line: #DCE5EF;
-        max-width: 980px;
-        margin: 0 auto;
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
-    }
-
-    .dgai-hero {
-        position: relative;
-        overflow: hidden;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 20px;
-        padding: 24px 26px;
-        border-radius: 18px;
-        background:
-            radial-gradient(900px 260px at 100% -30%, rgba(22, 163, 74, 0.45), rgba(22, 163, 74, 0) 62%),
-            linear-gradient(135deg, var(--dgai-navy) 0%, var(--dgai-navy-soft) 100%);
-        color: #FFFFFF;
-        box-shadow: 0 24px 48px -30px rgba(11, 31, 58, 0.75);
-    }
-
-    .dgai-hero__eyebrow {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        padding: 4px 10px;
-        border: 1px solid rgba(255, 255, 255, 0.28);
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.08);
-        color: #D7F5E2;
-        font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.09em;
-        text-transform: uppercase;
-    }
-
-    .dgai-hero__dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: #4ADE80;
-        box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.22);
-    }
-
-    .dgai-hero h2 {
-        margin: 10px 0 6px;
-        color: #FFFFFF;
-        font-size: 26px;
-        line-height: 1.2;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-    }
-
-    .dgai-hero p {
-        margin: 0;
-        max-width: 560px;
-        color: rgba(255, 255, 255, 0.82);
-        font-size: 13.5px;
-        line-height: 20px;
-    }
-
-    .dgai-hero__mark {
-        flex: 0 0 auto;
-        width: 64px;
-        height: 64px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: 18px;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        color: #86EFAC;
-        font-size: 30px;
-    }
-
-    .dgai-chat {
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        background: #FFFFFF;
-        border: 1px solid var(--dgai-line);
-        border-radius: 18px;
-        box-shadow: 0 22px 44px -34px rgba(11, 31, 58, 0.55);
-    }
-
-    .dgai-chat__bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 13px 18px;
-        border-bottom: 1px solid var(--dgai-line);
-        background: linear-gradient(180deg, #F8FBF9, #FFFFFF);
-    }
-
-    .dgai-chat__who {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-        min-width: 0;
-        color: var(--dgai-navy);
-        font-size: 13.5px;
-        font-weight: 600;
-    }
-
-    .dgai-chat__dot {
-        width: 9px;
-        height: 9px;
-        flex: 0 0 auto;
-        border-radius: 50%;
-        background: var(--dgai-green);
-        box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.14);
-    }
-
-    .dgai-chat__status {
-        color: var(--dgai-muted);
-        font-size: 12px;
-        font-weight: 500;
-    }
-
-    .dgai-newchat {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        min-height: 34px;
-        padding: 0 12px;
-        border: 1px solid var(--dgai-line);
-        border-radius: 9px;
-        background: #FFFFFF;
-        color: var(--dgai-navy);
-        font: inherit;
-        font-size: 12.5px;
-        font-weight: 600;
-        cursor: pointer;
-        white-space: nowrap;
-    }
-
-    .dgai-newchat:hover:not(:disabled) {
-        border-color: var(--dgai-green);
-        color: var(--dgai-green-dark);
-        background: var(--dgai-mint);
-    }
-
-    .dgai-messages {
-        height: clamp(380px, calc(100dvh - 430px), 640px);
-        min-height: 320px;
-        overflow-y: auto;
-        padding: 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        background: linear-gradient(180deg, #FCFDFC 0%, #F7FAF8 100%);
-        scroll-behavior: smooth;
-    }
-
-    .dgai-msg {
-        display: flex;
-        flex-direction: column;
-        gap: 5px;
-        max-width: min(760px, 100%);
-    }
-
-    .dgai-msg--user {
-        align-self: flex-end;
-        align-items: flex-end;
-    }
-
-    .dgai-msg__meta {
-        color: var(--dgai-muted);
-        font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-    }
-
-    .dgai-msg__bubble {
-        padding: 11px 14px;
-        border: 1px solid var(--dgai-line);
-        border-radius: 14px;
-        background: #FFFFFF;
-        color: var(--dgai-ink);
-        font-size: 13.5px;
-        line-height: 21px;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-    }
-
-    .dgai-msg--assistant .dgai-msg__bubble {
-        border-bottom-left-radius: 5px;
-        border-left: 3px solid var(--dgai-green);
-    }
-
-    .dgai-msg--user .dgai-msg__bubble {
-        border-color: var(--dgai-navy);
-        border-bottom-right-radius: 5px;
-        background: var(--dgai-navy);
-        color: #FFFFFF;
-    }
-
-    .dgai-msg.is-error .dgai-msg__bubble {
-        border-color: #FED7AA;
-        border-left-color: #EA580C;
-        background: #FFF7ED;
-        color: #9A3412;
-    }
-
-    .dgai-msg.is-thinking .dgai-msg__bubble {
-        color: var(--dgai-muted);
-        font-style: italic;
-        animation: dgai-pulse 1.2s ease-in-out infinite;
-    }
-
-    @keyframes dgai-pulse {
-        0%, 100% { opacity: 0.55; }
-        50% { opacity: 1; }
-    }
-
-    .dgai-composer {
-        display: flex;
-        align-items: flex-end;
-        gap: 10px;
-        padding: 14px 16px;
-        border-top: 1px solid var(--dgai-line);
-        background: #FFFFFF;
-    }
-
-    .dgai-input {
-        flex: 1 1 auto;
-        min-width: 0;
-        min-height: 46px;
-        max-height: 140px;
-        resize: none;
-        padding: 12px 14px;
-        border: 1px solid var(--dgai-line);
-        border-radius: 12px;
-        background: #F8FAFC;
-        color: var(--dgai-ink);
-        font: inherit;
-        font-size: 14px;
-        line-height: 20px;
-        outline: none;
-    }
-
-    .dgai-input:focus {
-        border-color: var(--dgai-green);
-        background: #FFFFFF;
-        box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.15);
-    }
-
-    .dgai-input::placeholder {
-        color: #94A3B8;
-        opacity: 1;
-    }
-
-    .dgai-send {
-        flex: 0 0 auto;
-        min-height: 46px;
-        padding: 0 20px;
-        border: 1px solid var(--dgai-green);
-        border-radius: 12px;
-        background: var(--dgai-green);
-        color: #FFFFFF;
-        font: inherit;
-        font-size: 13.5px;
-        font-weight: 600;
-        cursor: pointer;
-        box-shadow: 0 10px 20px -14px rgba(22, 163, 74, 0.9);
-    }
-
-    .dgai-send:hover:not(:disabled) {
-        background: var(--dgai-green-dark);
-        border-color: var(--dgai-green-dark);
-    }
-
-    .dgai-send:disabled,
-    .dgai-newchat:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-    }
-
-    .dgai-footnote {
-        margin: 0;
-        padding: 0 18px 16px;
-        background: #FFFFFF;
-        color: var(--dgai-muted);
-        font-size: 11.5px;
-        line-height: 17px;
-    }
-
-    .dgai-pending {
-        margin: 0 16px 14px;
-        padding: 14px;
-        border: 1px solid var(--dgai-line);
-        border-radius: 12px;
-        background: #F7F9FA;
-        color: var(--dgai-ink);
-    }
-
-    .dgai-pending pre {
-        margin: 8px 0 12px;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        font: inherit;
-        font-size: 12px;
-    }
-
-    .dgai-pending__actions {
-        display: flex;
-        gap: 8px;
-    }
-
-    .dgai-pending__actions button {
-        min-height: 34px;
-        padding: 0 12px;
-        border: 1px solid var(--dgai-line);
-        border-radius: 8px;
-        background: #FFFFFF;
-        color: var(--dgai-navy);
-        font: inherit;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-    }
-
-    .dgai-pending__actions button:first-child {
-        border-color: var(--dgai-green);
-        background: var(--dgai-green);
-        color: #FFFFFF;
-    }
-
-    .dgai-pending__actions button:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-    }
-
-    @media (max-width: 640px) {
-        .dgai-page { gap: 14px; }
-        .dgai-hero { padding: 18px; border-radius: 14px; }
-        .dgai-hero h2 { font-size: 21px; }
-        .dgai-hero p { font-size: 12.5px; line-height: 18px; }
-        .dgai-hero__mark { display: none; }
-        .dgai-chat { border-radius: 14px; }
-        .dgai-chat__bar { padding: 10px 12px; }
-        .dgai-chat__who { gap: 7px; font-size: 13px; }
-        .dgai-chat__status { display: none; }
-        .dgai-messages {
-            height: calc(100dvh - 400px);
-            min-height: 260px;
-            padding: 14px;
-            gap: 12px;
-        }
-        .dgai-msg__bubble { font-size: 13px; line-height: 20px; }
-        .dgai-composer { padding: 10px; gap: 8px; }
-        .dgai-input { padding: 11px 12px; font-size: 13.5px; }
-        .dgai-send { padding: 0 16px; }
-        .dgai-footnote { padding: 0 14px 12px; font-size: 11px; }
-    }
-</style>
+<link rel="stylesheet" href="{% static 'attendance/dgai.css' %}?v=20261202a">
 {% endblock %}
 
 {% block content %}
 <div class="dgai-page" id="dgaiRoot"
-     data-chat-url="{% url 'dgai_message' %}"
-     data-confirm-url="{% url 'dgai_confirm_action' %}"
-     data-cancel-url="{% url 'dgai_cancel_action' %}"
-     data-tools-enabled="{{ tools_enabled|yesno:'true,false' }}">
-    <section class="dgai-hero" aria-labelledby="dgaiHeading">
-        <div>
-            <span class="dgai-hero__eyebrow">
-                <span class="dgai-hero__dot" aria-hidden="true"></span> AI assistant
-            </span>
-            <h2 id="dgaiHeading">Digi AI</h2>
-            <p>{% if tools_enabled %}Digi AI can read attendance and prepare actions. Anything that changes data needs your confirmation.{% else %}Ask about general HR practice, draft a message, or outline a policy. Digi AI cannot see company data yet.{% endif %}</p>
-        </div>
-        <div class="dgai-hero__mark" aria-hidden="true">
-            <i class="bi bi-stars"></i>
-        </div>
-    </section>
-
-    <section class="dgai-chat" aria-label="Chat with Digi AI">
-        <div class="dgai-chat__bar">
-            <div class="dgai-chat__who">
-                <span class="dgai-chat__dot" aria-hidden="true"></span>
-                <span>Digi AI</span>
+      data-chat-url="{% url 'dgai_message' %}"
+      data-confirm-url="{% url 'dgai_confirm_action' %}"
+      data-cancel-url="{% url 'dgai_cancel_action' %}"
+      data-chat-scope="{{ organization.pk|default:'global' }}"
+      data-tools-enabled="{{ tools_enabled|yesno:'true,false' }}">
+    <header class="dgai-header" id="dgaiHeader" hidden>
+        <div class="dgai-header__identity">
+                <span class="dgai-orb-slot dgai-orb-slot--header" id="dgaiOrbHeader"></span>
+            <div class="dgai-header__copy">
+                <h1>Digi AI</h1>
                 <span class="dgai-chat__status" id="dgaiStatus" role="status" aria-live="polite">Ready</span>
             </div>
-            <button type="button" class="dgai-newchat" id="dgaiNewChat">
-                <i class="bi bi-plus-lg" aria-hidden="true"></i> New chat
-            </button>
         </div>
+        <button type="button" class="dgai-newchat" id="dgaiNewChat">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i> New chat
+        </button>
+    </header>
 
-        <div class="dgai-messages" id="dgaiMessages" role="log" aria-live="polite" aria-relevant="additions"></div>
-        <div id="dgaiPendingActions" aria-live="polite"></div>
-
-        <form class="dgai-composer" id="dgaiForm" novalidate>
-            {% csrf_token %}
-            <label class="visually-hidden" for="dgaiInput">Message Digi AI</label>
-            <textarea class="dgai-input" id="dgaiInput" name="message" rows="1" maxlength="1000"
-                      placeholder="Message Digi AI..." autocomplete="off"></textarea>
-            <button type="submit" class="dgai-send" id="dgaiSend">Send</button>
-        </form>
-
-        <p class="dgai-footnote">Chat history stays in this tab only and is lost when you refresh. {% if tools_enabled %}Digi AI can read attendance and prepare actions. Anything that changes data needs your confirmation.{% else %}Digi AI cannot see company data yet.{% endif %}</p>
+    <section class="dgai-welcome" id="dgaiWelcome" aria-labelledby="dgaiHeading">
+        <span class="dgai-orb-slot dgai-orb-slot--welcome" id="dgaiOrbWelcome">
+            <span class="dgai-orb" id="dgaiOrb" aria-hidden="true">
+                <span class="dgai-orb__fallback"></span>
+            </span>
+        </span>
+        <h1 id="dgaiHeading">Welcome to Digi AI</h1>
+        <p class="dgai-welcome__subtitle">{% if tools_enabled %}Your HR assistant. Ask about attendance and leave.{% else %}Your HR assistant. Ask about HR practice and workplace policies.{% endif %}</p>
+        <div class="dgai-capabilities" id="dgaiCapabilities" aria-label="Things Digi AI can help with"></div>
     </section>
+
+    <section class="dgai-messages" id="dgaiMessages" role="log" aria-live="polite"
+             aria-relevant="additions" aria-label="Conversation" hidden></section>
+    <div class="dgai-pending-wrap" id="dgaiPendingActions" aria-live="polite"></div>
+
+    <form class="dgai-composer" id="dgaiForm" novalidate>
+        {% csrf_token %}
+        <label class="visually-hidden" for="dgaiInput">Message Digi AI</label>
+        <textarea class="dgai-input" id="dgaiInput" name="message" rows="1" maxlength="8000"
+                  placeholder="Ask Digi AI, for example: Who is late today?" autocomplete="off"></textarea>
+        <button type="submit" class="dgai-send" id="dgaiSend" aria-label="Send message">
+            <i class="bi bi-arrow-up" aria-hidden="true"></i>
+        </button>
+    </form>
+
+    <p class="dgai-footnote" id="dgaiFootnote">
+        {% include 'attendance/partials/_dgai-note.html' with tools_enabled=tools_enabled %}
+    </p>
 </div>
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'attendance/dgai-chat.js' %}?v=20261201a" defer></script>
+<script src="{% static 'attendance/dgai-markdown.js' %}?v=20261202a" defer></script>
+<script src="{% static 'attendance/dgai-chat.js' %}?v=20261202a" defer></script>
+<script type="module" src="{% static 'attendance/dgai-orb.js' %}?v=20261202a"></script>
 {% endblock %}

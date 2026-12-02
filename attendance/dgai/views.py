@@ -19,6 +19,8 @@ from attendance.organization import get_active_organization
 from attendance.views import write_audit_log
 
 from . import attendance_tools
+from . import document_tools
+from . import leave_tools
 from .access import (
     is_configured,
     is_enabled,
@@ -44,15 +46,16 @@ from .registry import (
     validate_tool_call,
 )
 
-MAX_MESSAGE_CHARS = 1000
+MAX_MESSAGE_CHARS = 8000
 MAX_HISTORY_ITEMS = 10
-MAX_HISTORY_CONTENT_CHARS = 2000
+MAX_HISTORY_CONTENT_CHARS = 8000
 AUDIT_ACTION = "dgai.message_received"
 TOOL_AUDIT_ACTION = "dgai.tool_called"
 CONFIRMED_AUDIT_ACTION = "dgai.action_confirmed"
 CANCELLED_AUDIT_ACTION = "dgai.action_cancelled"
 MAX_TOOL_ROUNDS = 3
 MAX_TOOL_CALLS = 4
+TOOL_CALL_MAX_TOKENS = 2000
 SAFE_TOOL_ERROR = "I could not do that."
 logger = logging.getLogger(__name__)
 
@@ -149,6 +152,7 @@ def _run_tool_loop(request, organization, conversation, tool_definitions):
             conversation,
             TOOLS_SYSTEM_PROMPT,
             tools=tool_definitions,
+            max_tokens=TOOL_CALL_MAX_TOKENS,
         )
         try:
             content, calls = _parse_tool_calls(response)
@@ -220,7 +224,7 @@ def _run_tool_loop(request, organization, conversation, tool_definitions):
                             "confirmation_required": True,
                             "preview": pending["preview"],
                         },
-                        row_count=0,
+                        row_count=pending["preview"].get("block_count", 0),
                     )
                     outcome = "prepared"
                 elif tool.risk == READ:
@@ -515,6 +519,16 @@ def dgai_confirm_action(request):
             or result.row_count < 0
         ):
             raise TypeError("Tool row_count must be a non-negative integer.")
+    except ToolValidationError:
+        _audit_tool(
+            request,
+            organization,
+            CONFIRMED_AUDIT_ACTION,
+            tool.name,
+            "rejected",
+            0,
+        )
+        return _error("This confirmation is invalid or expired.", 400)
     except Exception:
         logger.exception("Digi AI confirmed action failed | tool=%s", tool.name)
         _audit_tool(
@@ -535,7 +549,17 @@ def dgai_confirm_action(request):
         "success",
         result.row_count,
     )
-    return JsonResponse({"reply": "Action confirmed."})
+    response_data = {"reply": "Action confirmed."}
+    if (
+        isinstance(result.data, dict)
+        and isinstance(result.data.get("document_url"), str)
+        and isinstance(result.data.get("title"), str)
+    ):
+        response_data["document"] = {
+            "url": result.data["document_url"],
+            "title": result.data["title"],
+        }
+    return JsonResponse(response_data)
 
 
 @login_required

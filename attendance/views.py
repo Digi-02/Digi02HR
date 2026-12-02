@@ -56,6 +56,7 @@ from .models import (
     is_attendance_check_in_late,
 )
 from .attendance_status import get_daily_status
+from .leave_services import LeaveDecisionError, decide_leave_request, sync_leave_attendance_exception
 from .forms import (
     EmployeeForm,
     ManualAttendanceForm,
@@ -3824,21 +3825,17 @@ def leave_request_approve(request, pk):
     if request.method == 'POST':
         form = LeaveReviewForm(request.POST)
         if form.is_valid():
-            leave_request.status = 'approved'
-            leave_request.reviewed_by = request.user
-            leave_request.reviewed_at = timezone.now()
-            leave_request.review_note = form.cleaned_data['review_note']
-            leave_request.save()
-            sync_leave_attendance_exception(leave_request)
-            write_audit_log(
-                request,
-                organization=organization,
-                area='leave',
-                action='leave_hr_approved',
-                target=leave_request,
-                summary=f'HR approved leave for {leave_request.employee.full_name}.',
-                metadata={'employee_id': leave_request.employee.employee_id},
-            )
+            try:
+                leave_request = decide_leave_request(
+                    request=request,
+                    organization=organization,
+                    leave_request_id=leave_request.pk,
+                    decision='approved',
+                    review_note=form.cleaned_data['review_note'],
+                )
+            except LeaveDecisionError:
+                messages.warning(request, 'Only pending leave requests can be approved.')
+                return redirect('leave_request_detail', pk=leave_request.pk)
             messages.success(request, f'Leave approved for {leave_request.employee.full_name}.')
             return redirect('leave_request_detail', pk=leave_request.pk)
     else:
@@ -3870,20 +3867,17 @@ def leave_request_reject(request, pk):
     if request.method == 'POST':
         form = LeaveReviewForm(request.POST)
         if form.is_valid():
-            leave_request.status = 'rejected'
-            leave_request.reviewed_by = request.user
-            leave_request.reviewed_at = timezone.now()
-            leave_request.review_note = form.cleaned_data['review_note']
-            leave_request.save()
-            write_audit_log(
-                request,
-                organization=organization,
-                area='leave',
-                action='leave_hr_rejected',
-                target=leave_request,
-                summary=f'HR rejected leave for {leave_request.employee.full_name}.',
-                metadata={'employee_id': leave_request.employee.employee_id},
-            )
+            try:
+                leave_request = decide_leave_request(
+                    request=request,
+                    organization=organization,
+                    leave_request_id=leave_request.pk,
+                    decision='rejected',
+                    review_note=form.cleaned_data['review_note'],
+                )
+            except LeaveDecisionError:
+                messages.warning(request, 'Only pending leave requests can be rejected.')
+                return redirect('leave_request_detail', pk=leave_request.pk)
             messages.success(request, f'Leave rejected for {leave_request.employee.full_name}.')
             return redirect('leave_request_detail', pk=leave_request.pk)
     else:
@@ -4661,41 +4655,6 @@ def get_manager_leave_request(request, pk):
     ):
         raise PermissionDenied('You can only review leave requests for your direct reports.')
     return leave_request
-
-
-def sync_leave_attendance_exception(leave_request):
-    """Approved leave should show up anywhere attendance exceptions are reported."""
-
-    exception_code = {
-        'annual_leave': 'leave',
-        'unpaid_leave': 'leave',
-        'sick_leave': 'sick',
-    }.get(leave_request.leave_type.code, leave_request.leave_type.code)
-
-    exception_type, _ = AttendanceExceptionType.objects.get_or_create(
-        organization=leave_request.organization,
-        code=exception_code,
-        defaults={
-            'name': leave_request.leave_type.name,
-            'description': 'Approved leave from leave management.',
-            'color': leave_request.leave_type.color,
-            'is_active': True,
-        },
-    )
-    note_parts = [f"{leave_request.leave_type.name} approved via leave management."]
-    if leave_request.reason:
-        note_parts.append(f"Reason: {leave_request.reason}")
-    if leave_request.review_note:
-        note_parts.append(f"Review note: {leave_request.review_note}")
-
-    AttendanceException.objects.get_or_create(
-        organization=leave_request.organization,
-        employee=leave_request.employee,
-        exception_type=exception_type.code,
-        start_date=leave_request.start_date,
-        end_date=leave_request.end_date,
-        defaults={'notes': ' '.join(note_parts)},
-    )
 
 
 def remove_synced_leave_attendance_exception(leave_request):

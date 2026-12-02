@@ -45,27 +45,36 @@ _FORBIDDEN_ARGUMENT_NAMES = {
 
 
 def _validate_schema(schema):
-    if not isinstance(schema, dict) or schema.get("type") != "object":
-        raise ValueError("Tool arguments must use an object JSON schema.")
-    if schema.get("additionalProperties") is not False:
-        raise ValueError("Tool schemas must reject additional properties.")
-    properties = schema.get("properties")
-    required = schema.get("required", [])
-    if not isinstance(properties, dict) or not isinstance(required, list):
-        raise ValueError("Tool schemas must define properties and required fields.")
-    if set(required) - set(properties):
-        raise ValueError("Required fields must be declared in properties.")
-    for name in properties:
-        normalized = name.casefold()
-        if (
-            normalized in _FORBIDDEN_ARGUMENT_NAMES
-            or normalized.endswith("_id")
-            or normalized.endswith("_ids")
-            or "company" in normalized
-            or "organization" in normalized
-            or "user" in normalized
-        ):
-            raise ValueError("Tool arguments cannot select users, companies, or IDs.")
+    if not isinstance(schema, dict):
+        raise ValueError("Tool arguments must use a JSON schema.")
+    schema_type = schema.get("type")
+    if schema_type == "object":
+        if schema.get("additionalProperties") is not False:
+            raise ValueError("Tool schemas must reject additional properties.")
+        properties = schema.get("properties")
+        required = schema.get("required", [])
+        if not isinstance(properties, dict) or not isinstance(required, list):
+            raise ValueError("Tool schemas must define properties and required fields.")
+        if set(required) - set(properties):
+            raise ValueError("Required fields must be declared in properties.")
+        for name, value_schema in properties.items():
+            normalized = name.casefold()
+            if (
+                normalized in _FORBIDDEN_ARGUMENT_NAMES
+                or normalized.endswith("_id")
+                or normalized.endswith("_ids")
+                or "company" in normalized
+                or "organization" in normalized
+                or "user" in normalized
+            ):
+                raise ValueError("Tool arguments cannot select users, companies, or IDs.")
+            _validate_schema(value_schema)
+    elif schema_type == "array":
+        if not isinstance(schema.get("items"), dict):
+            raise ValueError("Tool arrays must define an item schema.")
+        _validate_schema(schema["items"])
+    elif schema_type not in {"string", "integer", "number", "boolean"}:
+        raise ValueError("Tool schema uses an unsupported type.")
 
 
 def register_tool(tool):
@@ -133,49 +142,71 @@ def _active_allowed_role(user, organization, allowed_roles):
 
 
 def _validate_arguments(schema, arguments):
-    if not isinstance(arguments, dict):
-        raise ToolValidationError("Tool arguments must be an object.")
-    if schema.get("type") != "object":
-        raise ToolValidationError("Tool schema must describe an object.")
-    properties = schema.get("properties", {})
-    required = schema.get("required", [])
-    if schema.get("additionalProperties", True) is not False:
-        raise ToolValidationError("Tool schemas must reject additional properties.")
-    if set(arguments) - set(properties):
-        raise ToolValidationError("Unsupported tool arguments.")
-    if set(required) - set(arguments):
-        raise ToolValidationError("Required tool arguments are missing.")
+    value_type = schema["type"]
+    if value_type == "object":
+        if not isinstance(arguments, dict):
+            raise ToolValidationError("Tool arguments must be an object.")
+        properties = schema["properties"]
+        if schema.get("additionalProperties") is not False:
+            raise ToolValidationError("Tool schemas must reject additional properties.")
+        if set(arguments) - set(properties):
+            raise ToolValidationError("Unsupported tool arguments.")
+        if set(schema.get("required", [])) - set(arguments):
+            raise ToolValidationError("Required tool arguments are missing.")
+        for key, value in arguments.items():
+            _validate_value(properties[key], value)
+        return
+    _validate_value(schema, arguments)
 
-    for key, value in arguments.items():
-        spec = properties[key]
-        value_type = spec.get("type")
-        if value_type == "string":
-            valid = isinstance(value, str)
-        elif value_type == "integer":
-            valid = isinstance(value, int) and not isinstance(value, bool)
-        elif value_type == "number":
-            valid = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-            )
-        elif value_type == "boolean":
-            valid = isinstance(value, bool)
-        else:
-            raise ToolValidationError("Unsupported tool argument schema.")
-        if not valid:
-            raise ToolValidationError("A tool argument has the wrong type.")
-        if value_type == "string":
-            if len(value) < spec.get("minLength", 0):
-                raise ToolValidationError("A tool argument is too short.")
-            if len(value) > spec.get("maxLength", float("inf")):
-                raise ToolValidationError("A tool argument is too long.")
-        if value_type in {"integer", "number"}:
-            if value < spec.get("minimum", float("-inf")):
-                raise ToolValidationError("A tool argument is too small.")
-            if value > spec.get("maximum", float("inf")):
-                raise ToolValidationError("A tool argument is too large.")
-        if "enum" in spec and value not in spec["enum"]:
-            raise ToolValidationError("A tool argument is not an allowed value.")
+
+def _validate_value(schema, value):
+    value_type = schema["type"]
+    if value_type == "string":
+        valid = isinstance(value, str)
+    elif value_type == "integer":
+        valid = isinstance(value, int) and not isinstance(value, bool)
+    elif value_type == "number":
+        valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+    elif value_type == "boolean":
+        valid = isinstance(value, bool)
+    elif value_type == "array":
+        valid = isinstance(value, list)
+    elif value_type == "object":
+        valid = isinstance(value, dict)
+    else:
+        raise ToolValidationError("Unsupported tool argument schema.")
+    if not valid:
+        raise ToolValidationError("A tool argument has the wrong type.")
+
+    if value_type == "string":
+        if len(value) < schema.get("minLength", 0):
+            raise ToolValidationError("A tool argument is too short.")
+        if len(value) > schema.get("maxLength", float("inf")):
+            raise ToolValidationError("A tool argument is too long.")
+    elif value_type in {"integer", "number"}:
+        if value < schema.get("minimum", float("-inf")):
+            raise ToolValidationError("A tool argument is too small.")
+        if value > schema.get("maximum", float("inf")):
+            raise ToolValidationError("A tool argument is too large.")
+    elif value_type == "array":
+        if len(value) < schema.get("minItems", 0):
+            raise ToolValidationError("A tool list has too few items.")
+        if len(value) > schema.get("maxItems", float("inf")):
+            raise ToolValidationError("A tool list has too many items.")
+        for item in value:
+            _validate_value(schema["items"], item)
+    elif value_type == "object":
+        properties = schema["properties"]
+        if schema.get("additionalProperties") is not False:
+            raise ToolValidationError("Tool schemas must reject additional properties.")
+        if set(value) - set(properties):
+            raise ToolValidationError("Unsupported tool arguments.")
+        if set(schema.get("required", [])) - set(value):
+            raise ToolValidationError("Required tool arguments are missing.")
+        for key, item in value.items():
+            _validate_value(properties[key], item)
+    if "enum" in schema and value not in schema["enum"]:
+        raise ToolValidationError("A tool argument is not an allowed value.")
 
 
 @contextmanager

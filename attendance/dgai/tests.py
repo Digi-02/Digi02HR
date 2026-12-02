@@ -5,6 +5,7 @@ The provider is always mocked; no real network call is made.
 
 import json
 import logging
+import re
 import urllib.error
 from contextlib import contextmanager
 from datetime import timedelta
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.contrib.staticfiles import finders
 from django.middleware.csrf import get_token
 from django.test import Client, RequestFactory, TestCase, override_settings
 
@@ -96,12 +98,21 @@ class FakeProvider:
         self.error = error
         self.calls = []
 
-    def send(self, messages, system_prompt, *, tools=None, tool_choice=None):
+    def send(
+        self,
+        messages,
+        system_prompt,
+        *,
+        tools=None,
+        tool_choice=None,
+        max_tokens=600,
+    ):
         call = {"messages": messages, "system_prompt": system_prompt}
         if tools is not None:
             call["tools"] = tools
         if tool_choice is not None:
             call["tool_choice"] = tool_choice
+        call["max_tokens"] = max_tokens
         self.calls.append(call)
         if self.error is not None:
             raise self.error
@@ -113,12 +124,21 @@ class ScriptedToolProvider:
         self.replies = list(replies)
         self.calls = []
 
-    def send(self, messages, system_prompt, *, tools=None, tool_choice=None):
+    def send(
+        self,
+        messages,
+        system_prompt,
+        *,
+        tools=None,
+        tool_choice=None,
+        max_tokens=600,
+    ):
         self.calls.append({
             "messages": [item.copy() for item in messages],
             "system_prompt": system_prompt,
             "tools": tools,
             "tool_choice": tool_choice,
+            "max_tokens": max_tokens,
         })
         return self.replies.pop(0)
 
@@ -312,9 +332,9 @@ class DgaiEndpointTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
 
-    def test_message_over_1000_chars_rejected(self):
+    def test_message_over_8000_chars_rejected(self):
         response = self.post(
-            self.client_for(self.owner), self.valid_payload("a" * 1001)
+            self.client_for(self.owner), self.valid_payload("a" * 8001)
         )
         self.assertEqual(response.status_code, 400)
 
@@ -340,7 +360,7 @@ class DgaiEndpointTests(TestCase):
             [{"role": "user"}],
             [{"role": "user", "content": 5}],
             [{"role": "user", "content": "x", "extra": True}],
-            [{"role": "user", "content": "a" * 2001}],
+            [{"role": "user", "content": "a" * 8001}],
             ["not an object"],
         ]
         for history in cases:
@@ -967,11 +987,13 @@ class GroqProviderTests(TestCase):
             self.history(),
             "tools prompt",
             tools=tool_definitions,
+            max_tokens=2000,
         )
 
         self.assertEqual(result, {"content": "", "tool_calls": [provider_call]})
         payload = json.loads(opener.requests[0][0].data.decode("utf-8"))
         self.assertEqual(payload["tools"], tool_definitions)
+        self.assertEqual(payload["max_tokens"], 2000)
         self.assertNotIn("tool_choice", payload)
 
     def test_timeout_is_retried_once(self):
@@ -1048,6 +1070,9 @@ class DgaiPageTests(TestCase):
     PAGE_URL = "/dgai/"
     ATTENDANCE_DIR = Path(__file__).resolve().parents[1]
     JS_PATH = ATTENDANCE_DIR / "static" / "attendance" / "dgai-chat.js"
+    MARKDOWN_PATH = ATTENDANCE_DIR / "static" / "attendance" / "dgai-markdown.js"
+    ORB_PATH = ATTENDANCE_DIR / "static" / "attendance" / "dgai-orb.js"
+    THREE_PATH = ATTENDANCE_DIR / "static" / "attendance" / "three-0.160.0.module.min.js"
     TEMPLATE_PATH = ATTENDANCE_DIR / "templates" / "attendance" / "dgai.html"
 
     def setUp(self):
@@ -1182,18 +1207,18 @@ class DgaiPageTests(TestCase):
         self.assertNotIn("DGAI", self.static_source(self.JS_PATH))
 
     def test_script_reply_is_rendered_as_inert_text(self):
-        # The client inserts every message with textContent. If a reply contains
-        # markup, the browser must treat it as characters, not HTML.
-        js = self.static_source(self.JS_PATH)
-        for unsafe in (
-            "innerHTML",
-            "outerHTML",
-            "insertAdjacentHTML",
-            "document.write",
-            "eval(",
-        ):
-            self.assertNotIn(unsafe, js)
-        self.assertIn("textContent", js)
+        # All message markup is assembled from elements and text nodes.
+        for path in (self.JS_PATH, self.MARKDOWN_PATH):
+            js = self.static_source(path)
+            for unsafe in (
+                "innerHTML",
+                "outerHTML",
+                "insertAdjacentHTML",
+                "document.write",
+                "eval(",
+            ):
+                self.assertNotIn(unsafe, js)
+            self.assertIn("textContent", js)
 
         template = self.static_source(self.TEMPLATE_PATH)
         self.assertNotIn("|safe", template)
@@ -1209,4 +1234,66 @@ class DgaiPageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/json")
         self.assertEqual(response.json()["reply"], reply)
+
+    def test_markdown_support_and_html_text_rendering(self):
+        markdown = self.static_source(self.MARKDOWN_PATH)
+        self.assertIn("document.createElement('table')", markdown)
+        self.assertIn("document.createElement(isBold ? 'strong' : 'code')", markdown)
+        self.assertIn("document.createElement(orderedList ? 'ol' : 'ul')", markdown)
+        self.assertIn("element.textContent = text;", markdown)
+        self.assertNotIn("createElement('script')", markdown)
+
+    def test_page_scripts_are_external_and_static_assets_resolve(self):
+        template = self.static_source(self.TEMPLATE_PATH)
+        script_tags = re.findall(r"<script\b[^>]*>", template)
+        self.assertTrue(script_tags)
+        self.assertTrue(all(re.search(r"\bsrc\s*=", tag) for tag in script_tags))
+        self.assertNotRegex(template, r"\son[a-z]+\s*=")
+
+        html = self.client_for(self.owner).get(self.PAGE_URL).content.decode("utf-8")
+        for path in (
+            "attendance/dgai-markdown.js",
+            "attendance/dgai-chat.js",
+            "attendance/dgai-orb.js",
+        ):
+            self.assertIn(path, html)
+        for path in (
+            "attendance/dgai-markdown.js",
+            "attendance/dgai-chat.js",
+            "attendance/dgai-orb.js",
+            "attendance/three-0.160.0.module.min.js",
+        ):
+            self.assertTrue(finders.find(path), path)
+
+        three = self.static_source(self.THREE_PATH)
+        self.assertIn("@license", three[:120])
+        self.assertIn("Copyright 2010-2023 Three.js Authors", three[:120])
+        self.assertIn("three-0.160.0.module.min.js", self.static_source(self.ORB_PATH))
+
+    def test_capability_cards_only_fill_and_focus_the_input(self):
+        js = self.static_source(self.JS_PATH)
+        self.assertIn("var CAPABILITIES = [", js)
+        for title in (
+            "Today's attendance",
+            "Who is late",
+            "Who is absent",
+            "Who is on leave",
+            "Employee history",
+            "Pending leave",
+            "Leave balance",
+            "Review a leave request",
+            "Letters",
+        ):
+            self.assertRegex(
+                js,
+                r"title:\s*['\"]" + re.escape(title) + r"['\"]",
+            )
+        self.assertIn("Write a confirmation letter for Ngozi Eze.", js)
+
+        click_start = js.index("button.addEventListener('click'")
+        click_end = js.index("});", click_start) + 3
+        click_handler = js[click_start:click_end]
+        self.assertIn("input.value = item.question;", click_handler)
+        self.assertIn("input.focus();", click_handler)
+        self.assertNotIn("sendMessage", click_handler)
 

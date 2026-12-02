@@ -589,6 +589,50 @@ def _ensure_company_images(content, organization):
         raise ValidationError("One or more document images are unavailable.")
 
 
+def create_digidoc_document(
+    user,
+    organization,
+    *,
+    title="Untitled document",
+    content_json=None,
+    folder=None,
+):
+    """Create an owned company document with the configured company letterhead."""
+    if content_json is None:
+        content_json = {
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": []}],
+        }
+    content = validate_document_json(content_json)
+    _ensure_company_images(content, organization)
+    if folder is not None and folder.organization_id != organization.pk:
+        raise PermissionDenied
+
+    company_letterhead = CompanyLetterhead.objects.filter(
+        organization=organization,
+    ).first()
+    return DigiDocDocument.objects.create(
+        organization=organization,
+        created_by=user,
+        folder=folder,
+        title=_clean_title(title),
+        content_json=content,
+        letterhead_enabled=bool(company_letterhead and company_letterhead.image),
+        letterhead_page_mode=(
+            company_letterhead.default_page_mode if company_letterhead else "every"
+        ),
+        letterhead_first_slot="1",
+        letterhead_other_slot=(
+            "none"
+            if company_letterhead
+            and company_letterhead.default_page_mode == "first"
+            else "1"
+        ),
+        letterhead_snapshot=_letterhead_snapshot(company_letterhead),
+        letterhead_source="company",
+    )
+
+
 def _doc_context(request, organization, **extra):
     return {"organization": organization, "page_title": "DigiDoc", **shell_context(request, organization), **extra}
 
@@ -906,20 +950,7 @@ def digidoc_create(request):
     folder_id = request.POST.get("folder", "").strip()
     if folder_id:
         folder = _owned_folder(request, organization, folder_id)
-    company_letterhead = CompanyLetterhead.objects.filter(organization=organization).first()
-    letterhead = company_letterhead
-    doc = DigiDocDocument.objects.create(
-        organization=organization,
-        created_by=request.user,
-        folder=folder,
-        title="Untitled document",
-        content_json={"type": "doc", "content": [{"type": "paragraph", "content": []}]},
-        letterhead_enabled=bool(letterhead and letterhead.image),
-        letterhead_page_mode=letterhead.default_page_mode if letterhead else "every",
-        letterhead_first_slot="1",
-        letterhead_other_slot="none" if letterhead and letterhead.default_page_mode == "first" else "1",
-        letterhead_snapshot=_letterhead_snapshot(letterhead),
-    )
+    doc = create_digidoc_document(request.user, organization, folder=folder)
     return redirect("digidoc_editor", document_id=doc.pk)
 
 
