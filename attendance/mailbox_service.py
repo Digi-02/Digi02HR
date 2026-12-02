@@ -5,8 +5,10 @@ from email.header import decode_header, make_header
 from email.message import EmailMessage as MIMEMessage
 from email.utils import formatdate, getaddresses, make_msgid
 from html.parser import HTMLParser
+import base64
 import imaplib
 import ipaddress
+import quopri
 import re
 import smtplib
 import socket
@@ -340,6 +342,139 @@ def _header_message(raw):
     return message_from_bytes(raw)
 
 
+def _parse_structure(text, pos):
+    length = len(text)
+    while pos < length and text[pos] == ' ':
+        pos += 1
+    if pos >= length:
+        return None, pos
+    if text[pos] == '(':
+        pos += 1
+        result = []
+        while True:
+            while pos < length and text[pos] == ' ':
+                pos += 1
+            if pos >= length:
+                return result, pos
+            if text[pos] == ')':
+                return result, pos + 1
+            value, pos = _parse_structure(text, pos)
+            result.append(value)
+    if text[pos] == '"':
+        pos += 1
+        chars = []
+        while pos < length and text[pos] != '"':
+            if text[pos] == '\\' and pos + 1 < length:
+                pos += 1
+            chars.append(text[pos])
+            pos += 1
+        return ''.join(chars), pos + 1
+    start = pos
+    while pos < length and text[pos] not in ' ()':
+        pos += 1
+    token = text[start:pos]
+    return (None if token.upper() == 'NIL' else token), pos
+
+
+def _fetch_size_and_structure(client, uid):
+    status, data = client.uid('fetch', str(uid).encode('ascii'), '(RFC822.SIZE BODYSTRUCTURE)')
+    if status != 'OK' or not data:
+        raise ValueError('Message is unavailable.')
+    raw = b' '.join(item[0] if isinstance(item, tuple) else item for item in data if isinstance(item, (bytes, tuple)))
+    size_match = re.search(rb'RFC822\.SIZE\s+(\d+)', raw)
+    size = int(size_match.group(1)) if size_match else None
+    text = raw.decode('utf-8', errors='replace')
+    marker = text.upper().find('BODYSTRUCTURE')
+    if marker == -1:
+        return size, None
+    start = text.find('(', marker)
+    if start == -1:
+        return size, None
+    try:
+        structure, _ = _parse_structure(text, start)
+    except (IndexError, ValueError):
+        return size, None
+    return size, structure
+
+
+def _structure_parts(structure, prefix=''):
+    if not isinstance(structure, list) or not structure:
+        return []
+    if isinstance(structure[0], list):
+        parts = []
+        index = 1
+        for item in structure:
+            if not isinstance(item, list):
+                break
+            parts.extend(_structure_parts(item, f'{prefix}{index}.'))
+            index += 1
+        return parts
+    def value(position):
+        return structure[position] if position < len(structure) and isinstance(structure[position], str) else ''
+    params = {}
+    if len(structure) > 2 and isinstance(structure[2], list):
+        for key, item in zip(structure[2][::2], structure[2][1::2]):
+            if isinstance(key, str):
+                params[key.lower()] = item
+    disposition = None
+    filename = None
+    for item in structure[7:]:
+        if isinstance(item, list) and item and isinstance(item[0], str) and item[0].lower() in {'attachment', 'inline'}:
+            disposition = item[0].lower()
+            if len(item) > 1 and isinstance(item[1], list):
+                for key, entry in zip(item[1][::2], item[1][1::2]):
+                    if isinstance(key, str) and key.lower() == 'filename':
+                        filename = entry
+            break
+    if not filename:
+        filename = params.get('name')
+    return [{
+        'part': prefix.rstrip('.') or '1', 'type': f'{value(0).lower()}/{value(1).lower()}',
+        'params': params, 'encoding': value(5).lower(), 'disposition': disposition, 'filename': filename,
+    }]
+
+
+def _decode_transfer(raw, encoding):
+    encoding = (encoding or '').lower()
+    if encoding == 'base64':
+        try:
+            return base64.b64decode(raw)
+        except Exception:
+            return raw
+    if encoding == 'quoted-printable':
+        return quopri.decodestring(raw)
+    return raw
+
+
+def _fetch_headers(client, uid):
+    return _header_message(_fetch_bytes(client, uid, '(BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID)])'))
+
+
+def _message_body_parts(client, uid, structure):
+    parts = _structure_parts(structure)
+    single = structure and not isinstance(structure[0], list)
+    text_parts, html_parts, attachments = [], [], []
+    for part in parts:
+        if part['disposition'] == 'attachment' or part['filename']:
+            attachments.append({
+                'part': part['part'],
+                'filename': _decode(part['filename']) or f"attachment-{part['part']}",
+                'content_type': part['type'],
+            })
+            continue
+        if part['type'] not in {'text/plain', 'text/html'}:
+            continue
+        query = 'BODY.PEEK[TEXT]' if single and part['part'] == '1' else f'BODY.PEEK[{part["part"]}]'
+        data = _decode_transfer(_fetch_bytes(client, uid, f'({query})'), part['encoding'])
+        charset = part['params'].get('charset') or 'utf-8'
+        try:
+            decoded = data.decode(charset, errors='replace')
+        except LookupError:
+            decoded = data.decode('utf-8', errors='replace')
+        (text_parts if part['type'] == 'text/plain' else html_parts).append(decoded)
+    return text_parts, html_parts, attachments
+
+
 def list_messages(mailbox, folder='INBOX', query='', limit=PAGE_SIZE, page=1, return_page_info=False):
     limit = min(max(int(limit), 1), PAGE_SIZE)
     page = max(int(page), 1)
@@ -368,21 +503,38 @@ def list_messages(mailbox, folder='INBOX', query='', limit=PAGE_SIZE, page=1, re
         end = max(0, len(all_uids) - (page - 1) * limit)
         start = max(0, end - limit)
         uids = all_uids[start:end]
+        fetched = {}
+        if uids:
+            status, rows = client.uid('fetch', b','.join(uids), '(FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])')
+            if status == 'OK' and rows:
+                position = 0
+                for row in rows:
+                    if not isinstance(row, tuple) or not isinstance(row[1], bytes):
+                        continue
+                    meta, raw = row
+                    match = re.search(rb'UID\s+(\d+)', meta)
+                    if match:
+                        current_uid = match.group(1).decode('ascii')
+                    elif position < len(uids):
+                        current_uid = uids[position].decode('ascii')
+                    else:
+                        continue
+                    position += 1
+                    fetched[current_uid] = (raw, meta.decode('utf-8', errors='replace'))
         messages = []
         for uid in reversed(uids):
-            status, rows = client.uid('fetch', uid, '(FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])')
-            if status != 'OK' or not rows:
+            uid_text = uid.decode('ascii')
+            if uid_text not in fetched:
                 continue
-            raw = next((row[1] for row in rows if isinstance(row, tuple) and isinstance(row[1], bytes)), b'')
+            raw, flags = fetched[uid_text]
             headers = _header_message(raw)
             item = {
-                'uid': uid.decode('ascii'), 'from': _decode(headers.get('From')),
+                'uid': uid_text, 'from': _decode(headers.get('From')),
                 'to': _decode(headers.get('To')), 'subject': _decode(headers.get('Subject')) or '(No subject)',
-                'date': _decode(headers.get('Date')), 'flags': str(rows[0][0]) if rows and isinstance(rows[0], tuple) else '',
-                'folder': folder,
+                'date': _decode(headers.get('Date')), 'flags': flags, 'folder': folder,
             }
-            item['is_read'] = '\\Seen' in item['flags']
-            item['is_starred'] = '\\Flagged' in item['flags']
+            item['is_read'] = '\\Seen' in flags
+            item['is_starred'] = '\\Flagged' in flags
             messages.append(item)
         info = {'has_older': start > 0, 'has_newer': page > 1, 'page': page}
         return (messages, info) if return_page_info else messages
@@ -396,42 +548,45 @@ def get_message(mailbox, folder, uid):
         raise ValueError('Invalid message identifier.')
     client = connect_imap(MailConfig.from_mailbox(mailbox))
     try:
-        status, _ = client.select(folder, readonly=True)
+        status, _ = client.select(folder)
         if status != 'OK': raise ValueError('Folder is unavailable.')
-        size_status, size_data = client.uid('fetch', str(uid).encode('ascii'), '(RFC822.SIZE)')
-        if size_status != 'OK' or not size_data:
-            raise ValueError('Message is unavailable.')
-        size_match = re.search(rb'RFC822\.SIZE\s+(\d+)', b' '.join(
-            item[0] if isinstance(item, tuple) else item for item in size_data if isinstance(item, (bytes, tuple))
-        ))
-        if size_match and int(size_match.group(1)) > MAX_MESSAGE_BYTES:
+        size, structure = _fetch_size_and_structure(client, uid)
+        if size and size > MAX_MESSAGE_BYTES:
             raise ValueError('Message exceeds the viewing limit.')
-        message = message_from_bytes(_fetch_bytes(client, uid, '(BODY.PEEK[])'))
+        headers = _fetch_headers(client, uid)
         text_parts, html_parts, attachments = [], [], []
-        if message.is_multipart():
-            for idx, part in enumerate(message.walk()):
-                if part.is_multipart(): continue
-                disposition = part.get_content_disposition()
-                filename = part.get_filename()
-                if disposition == 'attachment' or filename:
-                    attachments.append({'part': idx, 'filename': _decode(filename) or f'attachment-{idx}', 'content_type': part.get_content_type()})
-                    continue
-                payload = part.get_payload(decode=True) or b''
-                charset = part.get_content_charset() or 'utf-8'
-                decoded = payload.decode(charset, errors='replace')
-                if part.get_content_type() == 'text/plain': text_parts.append(decoded)
-                elif part.get_content_type() == 'text/html': html_parts.append(decoded)
+        if structure:
+            text_parts, html_parts, attachments = _message_body_parts(client, uid, structure)
         else:
-            payload = message.get_payload(decode=True) or b''
-            text = payload.decode(message.get_content_charset() or 'utf-8', errors='replace')
-            (html_parts if message.get_content_type() == 'text/html' else text_parts).append(text)
+            message = message_from_bytes(_fetch_bytes(client, uid, '(BODY.PEEK[])'))
+            if message.is_multipart():
+                for idx, part in enumerate(message.walk()):
+                    if part.is_multipart(): continue
+                    disposition = part.get_content_disposition()
+                    filename = part.get_filename()
+                    if disposition == 'attachment' or filename:
+                        attachments.append({'part': idx, 'filename': _decode(filename) or f'attachment-{idx}', 'content_type': part.get_content_type()})
+                        continue
+                    payload = part.get_payload(decode=True) or b''
+                    charset = part.get_content_charset() or 'utf-8'
+                    decoded = payload.decode(charset, errors='replace')
+                    if part.get_content_type() == 'text/plain': text_parts.append(decoded)
+                    elif part.get_content_type() == 'text/html': html_parts.append(decoded)
+            else:
+                payload = message.get_payload(decode=True) or b''
+                text = payload.decode(message.get_content_charset() or 'utf-8', errors='replace')
+                (html_parts if message.get_content_type() == 'text/html' else text_parts).append(text)
         from .views import html_to_text
         body = '\n\n'.join(text_parts).strip() or html_to_text('\n'.join(html_parts))
+        try:
+            client.uid('store', str(uid).encode('ascii'), '+FLAGS', '(\\Seen)')
+        except Exception:
+            pass
         return {
-            'uid': str(uid), 'from': _decode(message.get('From')), 'to': _decode(message.get('To')),
-            'cc': _decode(message.get('Cc')), 'subject': _decode(message.get('Subject')) or '(No subject)',
-            'date': _decode(message.get('Date')), 'body': body, 'attachments': attachments,
-            'message_id': message.get('Message-ID', ''),
+            'uid': str(uid), 'from': _decode(headers.get('From')), 'to': _decode(headers.get('To')),
+            'cc': _decode(headers.get('Cc')), 'subject': _decode(headers.get('Subject')) or '(No subject)',
+            'date': _decode(headers.get('Date')), 'body': body, 'attachments': attachments,
+            'message_id': headers.get('Message-ID', ''),
         }
     finally:
         try: client.logout()
@@ -468,13 +623,15 @@ def fetch_attachment(mailbox, folder, uid, part_index):
     client = connect_imap(MailConfig.from_mailbox(mailbox))
     try:
         client.select(folder, readonly=True)
-        size_status, size_data = client.uid('fetch', str(uid).encode('ascii'), '(RFC822.SIZE)')
-        if size_status != 'OK' or not size_data:
-            raise ValueError('Message is unavailable.')
-        size_raw = b' '.join(item[0] if isinstance(item, tuple) else item for item in size_data if isinstance(item, (bytes, tuple)))
-        size_match = re.search(rb'RFC822\.SIZE\s+(\d+)', size_raw)
-        if size_match and int(size_match.group(1)) > MAX_MESSAGE_BYTES:
+        size, structure = _fetch_size_and_structure(client, uid)
+        if size and size > MAX_MESSAGE_BYTES:
             raise ValueError('Message exceeds the download limit.')
+        target = next((part for part in _structure_parts(structure or []) if part['part'] == str(part_index)), None)
+        if target:
+            data = _decode_transfer(_fetch_bytes(client, uid, f'(BODY.PEEK[{target["part"]}])'), target['encoding'])
+            if len(data) > MAX_ATTACHMENT_BYTES: raise ValueError('Attachment exceeds the download limit.')
+            filename = _decode(target['filename']) or f'attachment-{part_index}'
+            return filename.replace('\r', '').replace('\n', ''), target['type'], data
         raw = _fetch_bytes(client, uid, '(BODY.PEEK[])')
         msg = message_from_bytes(raw)
         parts = list(msg.walk()) if msg.is_multipart() else [msg]
